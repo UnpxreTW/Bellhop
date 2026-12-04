@@ -39,6 +39,7 @@ internal struct FileAccessChecker: Sendable {
 		let homeForms: [String] = FileAccessPath.forms(of: home)
 		self.enabled = policy.enabled
 		self.wellFormed = policy.hasValidPaths
+		self.permanentDelete = policy.permanentDelete
 		self.homeDirectory = home
 		self.homeForms = homeForms
 		self.roots = policy.roots.compactMap { Self.resolveRoot($0, home: home, homeForms: homeForms) }
@@ -55,6 +56,9 @@ internal struct FileAccessChecker: Sendable {
 
 	/// 政策的 `roots`、`denies` 路徑是否都合法；不合法時一律拒（不靜默略過任何一條 deny）。
 	internal let wellFormed: Bool
+
+	/// 政策是否准許真刪（``FileAccessPolicy/permanentDelete``）。
+	internal let permanentDelete: Bool
 
 	/// 字面正規化後的家目錄。
 	internal let homeDirectory: String
@@ -93,14 +97,19 @@ internal struct FileAccessChecker: Sendable {
 		if denyPrefixes.contains(where: { FileAccessPath.isWithin(path, ancestor: $0, caseInsensitive: true) }) {
 			return .failure(.userDenied)
 		}
-		let matching: [FileAccessResolvedRoot] = roots.filter { root in
-			root.paths.contains { FileAccessPath.isWithin(path, ancestor: $0, caseInsensitive: false) }
-		}
+		let matching: [FileAccessResolvedRoot] = matchingRoots(of: path)
 		if let unlisted: FileAccessResolvedRoot = matching.first(where: { !$0.listable }) { return .success(unlisted) }
 		guard let deepest: FileAccessResolvedRoot = matching.max(by: { $0.realPath.count < $1.realPath.count }) else {
 			return .failure(.outsideRoots)
 		}
 		return .success(deepest)
+	}
+
+	/// 路徑落在其下的所有有效 root（以路徑段為單位、分大小寫比對）。
+	internal func matchingRoots(of path: String) -> [FileAccessResolvedRoot] {
+		roots.filter { root in
+			root.paths.contains { FileAccessPath.isWithin(path, ancestor: $0, caseInsensitive: false) }
+		}
 	}
 
 	// MARK: Private
@@ -122,6 +131,6 @@ internal struct FileAccessChecker: Sendable {
 			homeForms.contains { FileAccessPath.isWithin($0, ancestor: candidate, caseInsensitive: true) }
 		}
 		guard !coversHome else { return nil }
-		return .init(literalPath: literal, realPath: real, paths: paths, listable: root.listable)
+		return .init(literalPath: literal, realPath: real, paths: paths, listable: root.listable, writes: Set(root.writes))
 	}
 }
