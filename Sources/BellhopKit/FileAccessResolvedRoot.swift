@@ -25,4 +25,7 @@ internal struct FileAccessResolvedRoot: Equatable, Sendable {
 
 	/// 是否允許列出此 root 之下的目錄。
 	internal let listable: Bool
+
+	/// 此 root 之下允許的寫入操作。
+	internal let writes: Set<FileAccessWriteOperation>
 }
