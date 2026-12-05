@@ -35,6 +35,9 @@ internal enum FileAccessReason: String, Error, Codable, Sendable, CaseIterable {
 	/// 所屬 root 的 `listable` 為 `false`，不可列目錄。
 	case notListable
 
+	/// 所屬 root 的 `writes` 沒有列出所需的寫入操作；落在多個 root 之下時，任一個沒列即算。
+	case notWritable
+
 	/// 型別不符工具要求（讀取要 regular file、列目錄要 directory），或是 FIFO、device 等其他型別。
 	case unsupportedFileType
 
