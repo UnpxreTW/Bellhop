@@ -6,6 +6,7 @@
 //
 //  SPDX-License-Identifier: Apache-2.0
 
+import Foundation
 import Testing
 
 @testable import BellhopKit
@@ -62,13 +63,30 @@ struct SubprocessTests {
 	func cancellationShortensWaitWhenProcessIgnoresSIGTERM() async throws {
 		// `trap '' TERM` 把 SIGTERM 設成 SIG_IGN，`exec` 後這個 disposition 仍然保留——
 		// 於是這個子程序（同一個 pid，沒有孫程序）收下 SIGTERM 卻不會退出，只有 SIGKILL 拿得下它。
+		// trap 裝好之後才建出標記檔，測試等到標記出現才取消：只睡固定時間的話，機器忙時 SIGTERM
+		// 可能搶在 trap 生效前送到，子程序當場被殺，量到的是毫秒級而不是寬限期。
+		let markerName: String = "subprocess-sigterm-ready-\(UUID().uuidString)"
+		let readyMarker: URL = FileManager.default.temporaryDirectory.appendingPathComponent(markerName)
+		// 清理失敗只會留下一個空的暫存檔，不影響測試結果，故不追究原因。
+		defer { try? FileManager.default.removeItem(at: readyMarker) }
 		let task: Task<Subprocess.Output, Error> = Task {
 			try await Subprocess.run(
-				"/bin/sh", arguments: ["-c", "trap '' TERM; exec sleep 30"], timeout: 30
+				"/bin/sh",
+				arguments: ["-c", "trap '' TERM; : > \"$0\"; exec sleep 30", readyMarker.path],
+				timeout: 30
 			)
 		}
-		try await Task.sleep(for: .milliseconds(200))
 		let clock: ContinuousClock = .init()
+		let readyDeadline: ContinuousClock.Instant = clock.now.advanced(by: .seconds(10))
+		while !FileManager.default.fileExists(atPath: readyMarker.path) {
+			if clock.now >= readyDeadline {
+				task.cancel()
+				_ = await task.result
+				Issue.record("子程序 10 秒內沒有裝好 SIGTERM 的 trap，無從驗證取消時的等待窗")
+				return
+			}
+			try await Task.sleep(for: .milliseconds(20))
+		}
 		let elapsed = await clock.measure {
 			task.cancel()
 			_ = await task.result
