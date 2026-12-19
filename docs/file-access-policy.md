@@ -1,6 +1,6 @@
 # 檔案存取政策
 
-`BellhopKit` 內含一組唯讀檔案工具（`file_stat`、`file_list`、`file_read`）與其存取政策檢查。這三個工具**尚未註冊**進 MCP server，client 看不到也呼叫不到；本文件說明政策檔格式與判定規則。政策檔已能逐 root 授權寫入操作（見〈寫入授權〉），但寫入工具尚未實作。完整說明見原始碼 DocC（`FileAccessPolicy`、`FileAccessChecker`、`FileAccessCredentialStores`、`FileTools`）。
+`BellhopKit` 內含一組檔案工具——唯讀的 `file_stat`、`file_list`、`file_read`，與寫入的 `file_write`（新建、覆寫、附加）——與其存取政策檢查。這四個工具**尚未註冊**進 MCP server，client 看不到也呼叫不到；本文件說明政策檔格式與判定規則。刪除與搬移已可在政策檔授權（見〈寫入授權〉），但尚無對應的工具。完整說明見原始碼 DocC（`FileAccessPolicy`、`FileAccessChecker`、`FileAccessCredentialStores`、`FileTools`）。
 
 ## 政策檔
 
@@ -53,6 +53,23 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 
 `move` 除了來源與目的兩端都要列出 `move`，另要求來源端可 `delete`、目的端可 `create`；目的已有同名項目時目的端另需 `overwrite`。
 
+## 寫入工具
+
+`file_write` 參數為 `path`、`operation`（`create`、`overwrite`、`append` 之一）、`content`（UTF-8 文字，單次最多 10 MiB，超過 → `tooLarge`；附加不限檔案總大小）。`operation` 不是這三種、或缺 `content` 時直接回錯，不寫稽核紀錄。
+
+1. 字面階段照〈寫入授權〉判定。
+2. 開啟父目錄，以它的真實路徑（`F_GETPATH`）接上檔名，再判一次。`create` 時父目錄不存在，就往上找到存在的那一層，其下缺的每一層目錄都要准 `create` 才會在執行時建立（權限 0755）；`overwrite` 與 `append` 的父目錄不存在 → `ioError`。
+3. 目標現況（不追蹤 symlink）：`create` 的目標已存在（含 symlink）→ `ioError`；`overwrite`、`append` 的目標不存在 → `ioError`，不是一般檔（目錄、symlink 等）→ `unsupportedFileType`；`append` 的目標連結數大於 1 → `unsupportedFileType`（附加會寫進同一個 inode，它可能另有一條在 root 之外的路徑）。
+4. 寫允許紀錄；寫不進去 → `ioError`，檔案系統不動。
+5. 執行，只以父目錄的 fd 為起點：
+   - 建立缺的目錄時，每一層以 `O_NOFOLLOW` 開啟並確認真實路徑。
+   - `create`、`overwrite` 換上之前，再以目錄 fd 的真實路徑判一次（判定之後目錄被搬到 root 之外時拒絕）。
+   - `create`：內容寫進同目錄的暫存檔，以 `renameatx_np` 的 `RENAME_EXCL` 換上，目標在判定之後才出現也不會被蓋掉。
+   - `overwrite`：內容寫進同目錄的暫存檔（沿用既有檔的 rwx 權限位元，不沿用 setuid、setgid、sticky），以 `RENAME_SWAP` 換上，目標在判定之後消失也不會變成新建；換下的不是一般檔時換回去並回 `unsupportedFileType`（換回失敗則兩個名字都不動、回 `ioError`）；換上之後刪不掉舊檔，仍算覆寫成功，舊內容留在暫存檔名下。
+   - `append`：以 `O_APPEND | O_NOFOLLOW` 開啟，再確認一次是連結數為 1 的一般檔、且真實路徑准 `append`，才寫。
+
+步驟 5 失敗時暫存檔會刪除，但已建立的目錄不回收。附加在寫到一半失敗時，已寫進的部分不回收。
+
 ## 稽核紀錄
 
-每次呼叫寫一行 JSON 到 `~/Library/Application Support/Bellhop/file-access-audit.jsonl`（目錄 0700、檔案 0600、附加寫入），欄位為 `time`、`tool`、`requested_path`、`real_path`（取得了才有）、`result`、`reason`。不記檔案內容與列出的檔名。紀錄寫不進去時，該次呼叫改判拒絕（`ioError`）。
+通過參數檢查的每次呼叫寫一行 JSON（`file_write` 執行失敗時兩行，見下）到 `~/Library/Application Support/Bellhop/file-access-audit.jsonl`（目錄 0700、檔案 0600、附加寫入），欄位為 `time`、`tool`、`requested_path`、`real_path`（取得了才有）、`result`、`reason`。不記檔案內容與列出的檔名。紀錄寫不進去時，該次呼叫改判拒絕（`ioError`）。唯讀工具在存取之後記錄；`file_write` 在動檔案系統之前記錄，記完之後執行才失敗時，會再記一行同路徑的拒絕（原因碼照失敗處）。
