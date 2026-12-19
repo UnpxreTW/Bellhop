@@ -10,7 +10,7 @@ import Foundation
 
 // MARK: - + 輸出形
 
-/// 三顆工具回給 client 的 JSON 形（編碼時屬性名轉 snake_case，時間為 ISO 8601）。
+/// 檔案工具回給 client 的 JSON 形（編碼時屬性名轉 snake_case，時間為 ISO 8601）。
 extension FileTools {
 
 	/// `file_stat` 的輸出。
@@ -72,5 +72,18 @@ extension FileTools {
 
 		/// 檔案總行數。
 		internal let totalLines: Int
+	}
+
+	/// `file_write` 的輸出。
+	internal struct WriteOutput: Encodable {
+
+		/// 目標的真實路徑。
+		internal let realPath: String
+
+		/// 做了哪一種寫入。
+		internal let operation: FileAccessWriteOperation
+
+		/// 本次寫入的位元組數（附加時不含既有內容）。
+		internal let bytesWritten: Int
 	}
 }
