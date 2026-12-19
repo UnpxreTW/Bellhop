@@ -112,10 +112,10 @@ extension FileTools {
 		)
 	}
 
-	// MARK: Private
-
 	/// 把輸出編成 JSON 文字；編碼失敗收斂為 ``FileAccessReason/ioError``。
-	private static func grant(_ output: some Encodable, realPath: String) -> Result<Grant, FileAccessDenial> {
+	///
+	/// `file_write` 也用這個函式組回傳，所以不是 private。
+	internal static func grant(_ output: some Encodable, realPath: String) -> Result<Grant, FileAccessDenial> {
 		let encoder: JSONEncoder = .init()
 		encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
 		encoder.dateEncodingStrategy = .iso8601
@@ -127,6 +127,8 @@ extension FileTools {
 		else { return .failure(.init(.ioError, realPath: realPath)) }
 		return .success(.init(realPath: realPath, text: text))
 	}
+
+	// MARK: Private
 
 	/// 讀完整個 fd；讀到的量超過上限時回 ``FileAccessReason/tooLarge``（檔案在檢查後變大的情況）。
 	private static func readAll(_ descriptor: Int32) -> Result<Data, FileAccessReason> {
