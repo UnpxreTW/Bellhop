@@ -87,8 +87,9 @@ extension FileAccessChecker {
 		let target: String = FileAccessPath.lexicallyNormalized(prefix + "/" + name)
 		if case let .failure(reason) = permits(operation, at: target) { return .failure(.init(reason, realPath: target)) }
 		// 有待建目錄時目標必然不存在（只有新建會走到這裡），不必再查。
-		let problem: FileAccessReason? =
-			missing.isEmpty ? Self.targetProblem(in: directory, named: name, for: operation) : nil
+		let problem: FileAccessReason? = missing.isEmpty
+			? Self.targetProblem(in: directory, named: name, for: operation)
+			: nil
 		if let problem { return .failure(.init(problem, realPath: target)) }
 		return .success(
 			.init(
