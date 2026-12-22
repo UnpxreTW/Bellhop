@@ -20,7 +20,7 @@ extension FileTools {
 
 	// MARK: Internal
 
-	/// `file_write` 可做的操作；刪除與搬移另需逐項判定，不在這個工具裡。
+	/// `file_write` 可做的操作；刪除是另一個工具（`file_delete`），搬移牽涉兩個路徑，都不在這個工具裡。
 	internal static let writeToolOperations: Set<FileAccessWriteOperation> = [.create, .overwrite, .append]
 
 	/// `file_write` 單次可寫入的內容上限（UTF-8 位元組數，與讀取上限相同）；附加不限檔案總大小。
@@ -55,16 +55,39 @@ extension FileTools {
 			return refuse(name: name, requested: requested, denial: denial, environment: environment)
 		}
 		let realPath: String = plan.realPath
+		let output: WriteOutput = .init(realPath: realPath, operation: operation, bytesWritten: content.count)
+		return perform(name: name, requested: requested, realPath: realPath, environment: environment) {
+			execute(plan, content: content, checker: checker)
+				.mapError { FileAccessDenial($0, realPath: realPath) }
+				.flatMap { grant(output, realPath: realPath) }
+		}
+	}
+
+	/// 判定通過之後的共用流程：寫允許紀錄 → 執行 → 組回傳。
+	///
+	/// 允許紀錄寫不進去時不執行；執行失敗時再記一行同路徑的拒絕。
+	///
+	/// - Parameters:
+	///   - name: 工具名。
+	///   - requested: client 送來的原始路徑。
+	///   - realPath: 判定階段取得的真實路徑。
+	///   - environment: 外部相依。
+	///   - action: 實際改動檔案系統的動作。
+	internal static func perform(
+		name: String,
+		requested: String,
+		realPath: String,
+		environment: FileToolsEnvironment,
+		action: () -> Result<Grant, FileAccessDenial>
+	) -> CallTool.Result {
 		do {
-			try environment.audit(record(requested, realPath: realPath, reason: nil, environment: environment))
+			try environment.audit(
+				record(requested, tool: name, realPath: realPath, reason: nil, environment: environment)
+			)
 		} catch {
 			return denialResult(name: name, requested: requested, reason: .ioError)
 		}
-		let output: WriteOutput = .init(realPath: realPath, operation: operation, bytesWritten: content.count)
-		let outcome: Result<Grant, FileAccessDenial> = execute(plan, content: content, checker: checker)
-			.mapError { FileAccessDenial($0, realPath: realPath) }
-			.flatMap { grant(output, realPath: realPath) }
-		switch outcome {
+		switch action() {
 		case let .success(granted):
 			return .init(content: [.text(text: granted.text, annotations: nil, _meta: nil)], isError: false)
 		case let .failure(denial):
@@ -72,15 +95,13 @@ extension FileTools {
 		}
 	}
 
-	// MARK: Private
-
 	/// 大小上限、載入政策、判定；不改動檔案系統。
 	///
-	/// 大小先於判定：超限的內容不碰檔案系統。
-	private static func judge(
+	/// 大小先於判定：超限的內容不碰檔案系統。不帶內容的操作省略 `size`。
+	internal static func judge(
 		_ requested: String,
 		operation: FileAccessWriteOperation,
-		size: Int,
+		size: Int = 0,
 		environment: FileToolsEnvironment
 	) -> Result<(FileAccessWritePlan, FileAccessChecker), FileAccessDenial> {
 		guard size <= maximumWriteBytes else { return .failure(.init(.tooLarge)) }
@@ -91,25 +112,8 @@ extension FileTools {
 		return checker.planWrite(requested, operation: operation).map { ($0, checker) }
 	}
 
-	/// 組一行 `file_write` 的稽核紀錄；`reason` 為 nil＝允許。
-	private static func record(
-		_ requested: String,
-		realPath: String?,
-		reason: FileAccessReason?,
-		environment: FileToolsEnvironment
-	) -> FileAccessAuditRecord {
-		.init(
-			time: environment.now(),
-			tool: "file_write",
-			requestedPath: requested,
-			realPath: realPath,
-			outcome: reason == nil ? .allow : .deny,
-			reason: reason
-		)
-	}
-
 	/// 寫一行拒絕紀錄並組出拒絕回傳。
-	private static func refuse(
+	internal static func refuse(
 		name: String,
 		requested: String,
 		denial: FileAccessDenial,
@@ -117,6 +121,7 @@ extension FileTools {
 	) -> CallTool.Result {
 		let line: FileAccessAuditRecord = record(
 			requested,
+			tool: name,
 			realPath: denial.realPath,
 			reason: denial.reason,
 			environment: environment
@@ -124,5 +129,25 @@ extension FileTools {
 		// 拒絕已是終局：紀錄寫不進去也不會改變結果，故不讓寫入錯誤蓋掉原本的原因碼。
 		try? environment.audit(line)
 		return denialResult(name: name, requested: requested, reason: denial.reason)
+	}
+
+	// MARK: Private
+
+	/// 組一行寫入工具的稽核紀錄；`reason` 為 nil＝允許。
+	private static func record(
+		_ requested: String,
+		tool: String,
+		realPath: String?,
+		reason: FileAccessReason?,
+		environment: FileToolsEnvironment
+	) -> FileAccessAuditRecord {
+		.init(
+			time: environment.now(),
+			tool: tool,
+			requestedPath: requested,
+			realPath: realPath,
+			outcome: reason == nil ? .allow : .deny,
+			reason: reason
+		)
 	}
 }

@@ -10,10 +10,10 @@ import Foundation
 
 // MARK: - FileToolsEnvironment
 
-/// ``FileTools`` 的外部相依：政策來源、家目錄、稽核紀錄寫入端、時鐘。
+/// ``FileTools`` 的外部相依：政策來源、家目錄、稽核紀錄寫入端、垃圾桶、時鐘。
 ///
-/// 全部可注入——測試以暫存目錄的政策檔、假家目錄、記憶體內的紀錄端與固定時鐘取代，
-/// 不碰真實家目錄下的任何位置。
+/// 全部可注入——測試以暫存目錄的政策檔、假家目錄、記憶體內的紀錄端、暫存目錄裡的垃圾桶
+/// 與固定時鐘取代，不碰真實家目錄下的任何位置。
 internal struct FileToolsEnvironment: Sendable {
 
 	// MARK: Lifecycle
@@ -24,16 +24,19 @@ internal struct FileToolsEnvironment: Sendable {
 	///   - policyURL: 政策檔位置；每次工具呼叫都重新讀取。
 	///   - homeDirectory: 家目錄，用於展開 `~` 與比對家目錄相對的硬拒路徑。
 	///   - audit: 稽核紀錄寫入端；丟錯＝紀錄寫不進去。
+	///   - trash: 把一個檔案移到垃圾桶；丟錯＝沒有移動。
 	///   - now: 時鐘。
 	internal init(
 		policyURL: URL,
 		homeDirectory: String,
 		audit: @escaping @Sendable (FileAccessAuditRecord) throws -> Void,
+		trash: @escaping @Sendable (URL) throws -> Void,
 		now: @escaping @Sendable () -> Date
 	) {
 		self.policyURL = policyURL
 		self.homeDirectory = homeDirectory
 		self.audit = audit
+		self.trash = trash
 		self.now = now
 	}
 
@@ -48,10 +51,13 @@ internal struct FileToolsEnvironment: Sendable {
 	/// 稽核紀錄寫入端。
 	internal let audit: @Sendable (FileAccessAuditRecord) throws -> Void
 
+	/// 把一個檔案移到垃圾桶。
+	internal let trash: @Sendable (URL) throws -> Void
+
 	/// 時鐘。
 	internal let now: @Sendable () -> Date
 
-	/// 實際執行用的環境：目前使用者的家目錄、預設的政策檔與稽核紀錄位置、系統時鐘。
+	/// 實際執行用的環境：目前使用者的家目錄、預設的政策檔與稽核紀錄位置、系統垃圾桶與時鐘。
 	internal static func live() -> FileToolsEnvironment {
 		let home: URL = FileManager.default.homeDirectoryForCurrentUser
 		let log: FileAccessAuditLog = .init(
@@ -61,6 +67,7 @@ internal struct FileToolsEnvironment: Sendable {
 			policyURL: home.appendingPathComponent(FileAccessPolicy.defaultRelativePath),
 			homeDirectory: home.path,
 			audit: { try log.append($0) },
+			trash: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
 			now: { Date() }
 		)
 	}

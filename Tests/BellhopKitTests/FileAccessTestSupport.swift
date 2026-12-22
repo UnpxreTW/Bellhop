@@ -17,7 +17,7 @@ import Testing
 /// 檔案存取測試的暫存夾具：假家目錄、root 與政策檔都建在一個新的暫存目錄裡，釋放時整個刪除。
 ///
 /// 目錄形：`<base>/home`（假家目錄）、`<base>/home/Documents`（預設 root）、
-/// `<base>/outside`（root 之外）、`<base>/policy.json`。測試不碰真實家目錄。
+/// `<base>/outside`（root 之外）、`<base>/trash`（假垃圾桶）、`<base>/policy.json`。測試不碰真實家目錄與系統垃圾桶。
 internal final class FileAccessFixture {
 
 	// MARK: Lifecycle
@@ -27,7 +27,7 @@ internal final class FileAccessFixture {
 	/// - Parameter parent: 夾具的上層目錄；預設為系統暫存目錄，傳 `/tmp` 可測 symlink 形的上層。
 	internal init(parent: String = NSTemporaryDirectory()) throws {
 		base = FileAccessPath.lexicallyNormalized(parent + "/bellhop-file-access-\(UUID().uuidString)")
-		for directory in [home, root, outside] {
+		for directory in [home, root, outside, trash] {
 			try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
 		}
 	}
@@ -51,6 +51,9 @@ internal final class FileAccessFixture {
 
 	/// root 之外的目錄。
 	internal var outside: String { base + "/outside" }
+
+	/// 假垃圾桶。
+	internal var trash: String { base + "/trash" }
 
 	/// 政策檔位置。
 	internal var policyURL: URL { URL(fileURLWithPath: base + "/policy.json") }
@@ -88,12 +91,14 @@ internal final class FileAccessFixture {
 		try writePolicy(.init(enabled: true, roots: [.init(path: root, listable: listable)], denies: denies))
 	}
 
-	/// 以本夾具組出工具環境；稽核紀錄寫進 `recorder`。
+	/// 以本夾具組出工具環境；稽核紀錄寫進 `recorder`，丟進垃圾桶的檔案搬到 ``trash``。
 	internal func environment(recorder: AuditRecorder = .init()) -> FileToolsEnvironment {
-		.init(
+		let trashDirectory: String = trash
+		return .init(
 			policyURL: policyURL,
 			homeDirectory: home,
 			audit: { try recorder.record($0) },
+			trash: { try FileManager.default.moveItem(atPath: $0.path, toPath: trashDirectory + "/" + $0.lastPathComponent) },
 			now: { Date(timeIntervalSince1970: 1_800_000_000) }
 		)
 	}

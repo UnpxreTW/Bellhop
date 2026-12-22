@@ -86,4 +86,14 @@ extension FileTools {
 		/// 本次寫入的位元組數（附加時不含既有內容）。
 		internal let bytesWritten: Int
 	}
+
+	/// `file_delete` 的輸出。
+	internal struct DeleteOutput: Encodable {
+
+		/// 目標刪除前的真實路徑。
+		internal let realPath: String
+
+		/// `true`＝已真刪；`false`＝已移到垃圾桶。
+		internal let permanent: Bool
+	}
 }

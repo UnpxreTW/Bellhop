@@ -47,7 +47,7 @@ struct BellhopServerToolsTests {
 
 	@Test("FileTools 的 schema 名稱與 owns 前綴")
 	func fileToolNamesAndOwnership() {
-		#expect(FileTools.plannedTools.map(\.name) == ["file_stat", "file_list", "file_read", "file_write"])
+		#expect(FileTools.plannedTools.map(\.name) == ["file_stat", "file_list", "file_read", "file_write", "file_delete"])
 		#expect(FileTools.owns("file_read"))
 		#expect(!FileTools.owns("window_list"))
 	}

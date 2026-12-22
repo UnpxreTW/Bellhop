@@ -15,7 +15,7 @@ extension FileTools {
 
 	/// 已定型但**尚未註冊**進 ``BellhopServer`` 的工具。
 	///
-	/// schema 與實作已定型，可單獨審查 client 可見的介面形狀；對外工具面不含這四顆。
+	/// schema 與實作已定型，可單獨審查 client 可見的介面形狀；對外工具面不含這五顆。
 	internal static let plannedTools: [Tool] = [
 		Tool(
 			name: "file_stat",
@@ -89,6 +89,29 @@ extension FileTools {
 					])
 				]),
 				"required": .array([.string("path"), .string("operation"), .string("content")])
+			])
+		),
+		Tool(
+			name: "file_delete",
+			description: """
+				Delete a regular file inside a folder whose policy allows `delete`. The file is \
+				moved to the Trash by default; `permanent` removes it for good and is refused \
+				unless the policy turns on permanent deletion. Directories and symbolic links are \
+				refused (isError).
+				""",
+			inputSchema: .object([
+				"type": .string("object"),
+				"properties": .object([
+					"path": .object([
+						"type": .string("string"),
+						"description": .string("Absolute file path, or a path starting with ~.")
+					]),
+					"permanent": .object([
+						"type": .string("boolean"),
+						"description": .string("Remove the file instead of moving it to the Trash. Defaults to false.")
+					])
+				]),
+				"required": .array([.string("path")])
 			])
 		)
 	]

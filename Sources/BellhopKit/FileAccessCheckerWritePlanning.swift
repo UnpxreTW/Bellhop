@@ -23,15 +23,15 @@ extension FileAccessChecker {
 	/// 步驟：字面階段（``checkLiteral(_:permitting:)``）→ 開啟父目錄；`create` 時父目錄不存在
 	/// 就往上找到存在的那一層，其下缺的目錄記為待建 → 取該目錄 fd 的真實路徑，對每一層待建目錄判
 	/// `create`、對目標判該操作（``permits(_:at:)``）→ 檢查目標現況：`create` 要求目標不存在；
-	/// `overwrite` 與 `append` 要求目標是一般檔（不是 symlink），`append` 另要求連結數為 1。
+	/// `overwrite`、`append`、`delete` 要求目標是一般檔（不是 symlink），`append` 另要求連結數為 1。
 	///
 	/// - Parameters:
 	///   - requested: client 送來的原始路徑。
 	///   - operation: 寫入操作。
 	/// - Returns: 通過時為持有目錄 fd 的計畫；不過時為拒絕原因與已取得的真實路徑。
 	///
-	/// - Important: 只處理 `create`、`overwrite`、`append`；`delete` 與 `move` 要逐項判定其下內容，
-	///   不走這個函式。
+	/// - Important: 不處理 `move`（牽涉兩個路徑）。`delete` 只收一般檔、目錄一律拒，
+	///   所以不必逐項判定目標其下的內容。
 	internal func planWrite(
 		_ requested: String,
 		operation: FileAccessWriteOperation
@@ -48,7 +48,7 @@ extension FileAccessChecker {
 		var missing: [String] = []
 		var descriptor: Int32 = Darwin.open("/" + parents.joined(separator: "/"), O_RDONLY | O_DIRECTORY | O_CLOEXEC)
 		while descriptor < 0 {
-			// 只有新建會自動補目錄；覆寫與附加的目標必須已存在，父目錄缺了就是目標不存在。
+			// 只有新建會自動補目錄；覆寫、附加、刪除的目標必須已存在，父目錄缺了就是目標不存在。
 			guard
 				errno == ENOENT,
 				operation == .create,
@@ -104,7 +104,7 @@ extension FileAccessChecker {
 
 	/// 以 `fstatat(2)`（不追蹤 symlink）檢查目標現況是否符合該操作的前提。
 	///
-	/// - Returns: 符合時為 nil；不符時為原因碼——`create` 撞到既有項目、`overwrite`／`append` 的目標
+	/// - Returns: 符合時為 nil；不符時為原因碼——`create` 撞到既有項目、其他操作的目標
 	///   不存在為 ``FileAccessReason/ioError``，目標不是一般檔或附加的目標連結數大於 1 為
 	///   ``FileAccessReason/unsupportedFileType``。
 	private static func targetProblem(

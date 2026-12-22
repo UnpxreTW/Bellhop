@@ -86,6 +86,7 @@ struct FileAccessAuditTests {
 			policyURL: fixture.policyURL,
 			homeDirectory: fixture.home,
 			audit: { try log.append($0) },
+			trash: { _ in },
 			now: { Date(timeIntervalSince1970: 1_800_000_000) }
 		)
 		_ = FileTools.handle(name: "file_read", arguments: ["path": .string(file)], environment: environment)
