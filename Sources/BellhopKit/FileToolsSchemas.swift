@@ -10,12 +10,12 @@ import MCP
 
 // MARK: - + 工具 schema
 
-/// 三顆檔案工具的 schema。
+/// 檔案工具的 schema。
 extension FileTools {
 
 	/// 已定型但**尚未註冊**進 ``BellhopServer`` 的工具。
 	///
-	/// schema 與實作已定型，可單獨審查 client 可見的介面形狀；對外工具面不含這三顆。
+	/// schema 與實作已定型，可單獨審查 client 可見的介面形狀；對外工具面不含這四顆。
 	internal static let plannedTools: [Tool] = [
 		Tool(
 			name: "file_stat",
@@ -60,6 +60,35 @@ extension FileTools {
 					])
 				]),
 				"required": .array([.string("path")])
+			])
+		),
+		Tool(
+			name: "file_write",
+			description: """
+				Write UTF-8 text to a file inside a folder whose policy allows the operation. \
+				`create` makes a new file (refused if the path exists) and creates missing parent \
+				directories where `create` is allowed; `overwrite` replaces an existing regular file; \
+				`append` adds to the end of an existing regular file. Content larger than 10 MiB \
+				is refused (isError).
+				""",
+			inputSchema: .object([
+				"type": .string("object"),
+				"properties": .object([
+					"path": .object([
+						"type": .string("string"),
+						"description": .string("Absolute file path, or a path starting with ~.")
+					]),
+					"operation": .object([
+						"type": .string("string"),
+						"enum": .array([.string("create"), .string("overwrite"), .string("append")]),
+						"description": .string("Which write to perform.")
+					]),
+					"content": .object([
+						"type": .string("string"),
+						"description": .string("UTF-8 text to write.")
+					])
+				]),
+				"required": .array([.string("path"), .string("operation"), .string("content")])
 			])
 		)
 	]
