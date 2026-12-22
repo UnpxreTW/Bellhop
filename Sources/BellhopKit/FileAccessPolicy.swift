@@ -19,7 +19,7 @@ import Foundation
 /// {
 ///   "enabled": true,
 ///   "roots": [
-///     { "path": "~/Documents/Notes", "listable": true, "writes": ["create", "append"] },
+///     { "path": "~/Documents/Notes", "listable": true, "hardLinksReadable": false, "writes": ["create", "append"] },
 ///     { "path": "/Volumes/Shared/Reports", "listable": false }
 ///   ],
 ///   "denies": ["~/Documents/Notes/private"],
@@ -31,6 +31,7 @@ import Foundation
 /// - `roots` 選填（預設空）；`listable` 選填（預設 `false`）。`listable` 為 `false` 的 root
 ///   只能對已知路徑查屬性與讀取，不能列目錄。
 /// - `denies` 選填（預設空）；使用者自訂的拒絕前綴。
+/// - `hardLinksReadable` 選填（預設 `false`）；`false` 時不讀該 root 之下連結數大於 1 的檔。
 /// - `writes` 選填（預設空＝唯讀）；該 root 之下允許的寫入操作（``FileAccessWriteOperation``）。
 /// - `permanentDelete` 選填（預設 `false`）；`false` 時刪除只能移到垃圾桶。
 ///
@@ -127,7 +128,7 @@ internal struct FileAccessPolicy: Codable, Equatable, Sendable {
 		let roots: [Any] = object["roots"] as? [Any] ?? []
 		return roots.allSatisfy { root in
 			guard let fields: [String: Any] = root as? [String: Any] else { return false }
-			return Set(fields.keys).isSubset(of: ["path", "listable", "writes"])
+			return Set(fields.keys).isSubset(of: ["path", "listable", "writes", "hardLinksReadable"])
 		}
 	}
 }

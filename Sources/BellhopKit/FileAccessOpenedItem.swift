@@ -32,6 +32,7 @@ internal final class FileAccessOpenedItem {
 		self.root = root
 		self.kind = FileAccessItemKind(mode: status.st_mode)
 		self.size = Int64(status.st_size)
+		self.linkCount = Int(status.st_nlink)
 		self.modificationDate = Self.date(from: status.st_mtimespec)
 	}
 
@@ -56,6 +57,9 @@ internal final class FileAccessOpenedItem {
 
 	/// 位元組數。
 	internal let size: Int64
+
+	/// 連結數（硬連結的條數）；目錄的值另有意義，只對一般檔判讀。
+	internal let linkCount: Int
 
 	/// 最後修改時間。
 	internal let modificationDate: Date
