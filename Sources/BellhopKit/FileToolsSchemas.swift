@@ -41,7 +41,8 @@ extension FileTools {
 			description: """
 				Read a UTF-8 text file inside an allowed folder. Returns the selected lines \
 				and the total line count. Files larger than 10 MiB or not valid UTF-8 are \
-				refused (isError).
+				refused (isError), and so are files with more than one hard link unless the \
+				policy allows reading them.
 				""",
 			inputSchema: .object([
 				"type": .string("object"),
