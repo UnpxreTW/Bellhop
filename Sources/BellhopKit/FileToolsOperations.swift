@@ -113,8 +113,6 @@ extension FileTools {
 	}
 
 	/// 把輸出編成 JSON 文字；編碼失敗收斂為 ``FileAccessReason/ioError``。
-	///
-	/// `file_write` 也用這個函式組回傳，所以不是 private。
 	internal static func grant(_ output: some Encodable, realPath: String) -> Result<Grant, FileAccessDenial> {
 		let encoder: JSONEncoder = .init()
 		encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
