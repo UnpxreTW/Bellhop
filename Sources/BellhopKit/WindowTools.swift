@@ -101,7 +101,7 @@ enum WindowTools {
 
 	/// 工具層失敗的統一回傳形（MCP 慣例：isError 而非丟例外）。
 	static func errorResult(_ message: String) -> CallTool.Result {
-		.init(content: [.text(text: message, annotations: nil, _meta: nil)], isError: true)
+		.init(content: [.text(message)], isError: true)
 	}
 
 	// MARK: Private
@@ -152,13 +152,13 @@ enum WindowTools {
 		if !filter.isEmpty { records = records.filter { matchesApp($0, filter: filter) } }
 		guard !records.isEmpty else {
 			return .init(
-				content: [.text(text: "(no matching windows)", annotations: nil, _meta: nil)],
+				content: [.text("(no matching windows)")],
 				isError: false
 			)
 		}
 		do {
 			let json: String = try encodeRecords(records)
-			return .init(content: [.text(text: json, annotations: nil, _meta: nil)], isError: false)
+			return .init(content: [.text(json)], isError: false)
 		} catch {
 			return errorResult("Error: \(error)")
 		}
@@ -183,13 +183,10 @@ enum WindowTools {
 			try WindowLayout.encoder().encode(layout).write(to: file, options: .atomic)
 			return .init(
 				content: [
-					.text(
-						text: """
-							Saved layout "\(name)" (\(windows.count) windows across \
-							\(displays.count) displays) to \(file.path).
-							""",
-						annotations: nil, _meta: nil
-					)
+					.text("""
+						Saved layout "\(name)" (\(windows.count) windows across \
+						\(displays.count) displays) to \(file.path).
+						""")
 				],
 				isError: false
 			)
@@ -208,7 +205,7 @@ enum WindowTools {
 				.sorted { $0.lastPathComponent < $1.lastPathComponent }
 			guard !files.isEmpty else {
 				return .init(
-					content: [.text(text: "(no saved layouts)", annotations: nil, _meta: nil)],
+					content: [.text("(no saved layouts)")],
 					isError: false
 				)
 			}
@@ -222,7 +219,7 @@ enum WindowTools {
 				return "\(name) — saved \(formatter.string(from: layout.savedAt)), \(layout.windows.count) windows"
 			}
 			return .init(
-				content: [.text(text: lines.joined(separator: "\n"), annotations: nil, _meta: nil)],
+				content: [.text(lines.joined(separator: "\n"))],
 				isError: false
 			)
 		} catch {

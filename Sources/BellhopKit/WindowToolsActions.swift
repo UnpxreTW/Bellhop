@@ -72,7 +72,7 @@ extension WindowTools {
 		let windowTitle: String? = arguments?["window_title"]?.stringValue
 		do {
 			let message: String = try await WindowActions.focus(appFilter: app, windowTitle: windowTitle)
-			return .init(content: [.text(text: message, annotations: nil, _meta: nil)], isError: false)
+			return .init(content: [.text(message)], isError: false)
 		} catch {
 			return errorResult("\(error)")
 		}
@@ -104,25 +104,19 @@ extension WindowTools {
 			guard outcome.final == outcome.requested else {
 				return .init(
 					content: [
-						.text(
-							text: """
-								Moved \(windowLabel) — the app settled at \
-								\(describe(outcome.final)) instead of the requested \
-								\(describe(outcome.requested)) (apps may enforce minimum \
-								sizes or size increments).
-								""",
-							annotations: nil, _meta: nil
-						)
+						.text("""
+							Moved \(windowLabel) — the app settled at \
+							\(describe(outcome.final)) instead of the requested \
+							\(describe(outcome.requested)) (apps may enforce minimum \
+							sizes or size increments).
+							""")
 					],
 					isError: false
 				)
 			}
 			return .init(
 				content: [
-					.text(
-						text: "Moved \(windowLabel) to \(describe(outcome.final)).",
-						annotations: nil, _meta: nil
-					)
+					.text("Moved \(windowLabel) to \(describe(outcome.final)).")
 				],
 				isError: false
 			)
@@ -167,7 +161,7 @@ extension WindowTools {
 			let report: String = describe(
 				outcome, layoutName: name, preflightSkipped: plan.skipped, displaysChanged: displaysChanged
 			)
-			return .init(content: [.text(text: report, annotations: nil, _meta: nil)], isError: false)
+			return .init(content: [.text(report)], isError: false)
 		} catch {
 			return errorResult("\(error)")
 		}

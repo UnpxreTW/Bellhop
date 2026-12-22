@@ -75,7 +75,7 @@ Claude Code 用 `claude mcp list` 應顯示 `bellhop ✔ Connected`；改完 `cl
 - **Mac（`screen_capture`）**：另需 **Screen Recording** 權限——到 System Settings → Privacy & Security → Screen Recording 把「執行 Bellhop 的 app」（如 Claude / 終端機）打開，**重啟該 app** 才生效。未授權時截圖會回 `could not create image from display`。
 - **手機端**：dispatch 的 session 第一次用這個工具會請你核准權限 → 同意。
 
-> 執行需求：macOS 14+。
+> 執行需求：macOS 15+。
 
 ## 讓開出的 session 帶 Remote Control
 
@@ -108,7 +108,7 @@ swift build -c release
 # 產物：.build/release/Bellhop
 ```
 
-- **工具鏈**：Swift 6.2 / Xcode 26。**Xcode 26 需 macOS 15.6+**——故建置在 macOS 15.6+ 環境，產物部署目標則下探到 macOS 14。
+- **工具鏈**：Swift 6.2.3+ / Xcode 26.2+（swift-sdk 1.0.0 的要求）。**Xcode 26 需 macOS 15.6+**——故建置在 macOS 15.6+ 環境，產物部署目標則下探到 macOS 15。
 - **Lint / format**：[SwiftStyleKit](https://github.com/UnpxreTW/SwiftStyleKit)（SwiftLint + SwiftFormat 打包）；`SWIFTSTYLELINT_STRICT=1` 把 warning 升 error。
 - **測試 / CI**：`swift test`（單元測試在 `Tests/BellhopKitTests`）；GitHub Actions 跑 build、測試與 REUSE 授權合規檢查。
 - **版本號**：build 時由 `BellhopVersionPlugin` 以 `git describe` 從 git tag 注入（單一來源＝tag）；無 tag 退回 commit hash、無 git 環境退回 `0.0.0-unknown`。

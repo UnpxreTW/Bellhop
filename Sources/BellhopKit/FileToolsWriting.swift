@@ -66,7 +66,7 @@ extension FileTools {
 			.flatMap { grant(output, realPath: realPath) }
 		switch outcome {
 		case let .success(granted):
-			return .init(content: [.text(text: granted.text, annotations: nil, _meta: nil)], isError: false)
+			return .init(content: [.text(granted.text)], isError: false)
 		case let .failure(denial):
 			return refuse(name: name, requested: requested, denial: denial, environment: environment)
 		}

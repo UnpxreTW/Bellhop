@@ -76,7 +76,7 @@ enum ScreenTools {
 			await screenCapture(arguments: arguments)
 		default:
 			.init(
-				content: [.text(text: "Unknown tool: \(name)", annotations: nil, _meta: nil)],
+				content: [.text("Unknown tool: \(name)")],
 				isError: true
 			)
 		}
@@ -147,7 +147,7 @@ enum ScreenTools {
 			}
 			return .init(
 				content: [
-					.text(text: "Saved screenshot of \(target) to \(path) (\(size) bytes).", annotations: nil, _meta: nil)
+					.text("Saved screenshot of \(target) to \(path) (\(size) bytes).")
 				],
 				isError: false
 			)
@@ -233,6 +233,6 @@ enum ScreenTools {
 	}
 
 	private static func errorResult(_ message: String) -> CallTool.Result {
-		.init(content: [.text(text: message, annotations: nil, _meta: nil)], isError: true)
+		.init(content: [.text(message)], isError: true)
 	}
 }
