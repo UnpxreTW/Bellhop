@@ -131,6 +131,13 @@ internal struct FileAccessChecker: Sendable {
 			homeForms.contains { FileAccessPath.isWithin($0, ancestor: candidate, caseInsensitive: true) }
 		}
 		guard !coversHome else { return nil }
-		return .init(literalPath: literal, realPath: real, paths: paths, listable: root.listable, writes: Set(root.writes))
+		return .init(
+			literalPath: literal,
+			realPath: real,
+			paths: paths,
+			listable: root.listable,
+			writes: Set(root.writes),
+			hardLinksReadable: root.hardLinksReadable
+		)
 	}
 }

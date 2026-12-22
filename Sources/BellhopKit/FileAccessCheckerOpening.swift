@@ -44,6 +44,20 @@ extension FileAccessChecker {
 		return result
 	}
 
+	/// 是否准許讀出一個已開啟項目的內容：一般檔連結數大於 1 時，要求真實路徑所在的**每一個** root 都准。
+	///
+	/// 連結數取自開啟階段對 fd 的 `fstat`，不另以路徑查詢，所以檢查之後路徑被換掉也不影響。
+	/// 重疊的 root 之間取較嚴的一側，與 `listable`、`writes` 的重疊規則同一方向。
+	///
+	/// - Note: 只查屬性的工具不必呼叫；凡是會回傳檔案內容的工具都要先通過這一項。
+	internal func permitsReadingContents(of item: FileAccessOpenedItem) -> Bool {
+		guard
+			item.kind == .file,
+			item.linkCount > 1
+		else { return true }
+		return matchingRoots(of: item.realPath).allSatisfy(\.hardLinksReadable)
+	}
+
 	// MARK: Private
 
 	/// 開啟後的檢查：真實路徑重驗三項、`fstat` 判型別。失敗時 fd 由呼叫端關閉。

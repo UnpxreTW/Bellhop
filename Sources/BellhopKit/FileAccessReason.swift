@@ -38,7 +38,8 @@ internal enum FileAccessReason: String, Error, Codable, Sendable, CaseIterable {
 	/// 所屬 root 的 `writes` 沒有列出所需的寫入操作；落在多個 root 之下時，任一個沒列即算。
 	case notWritable
 
-	/// 型別不符工具要求（讀取要 regular file、列目錄要 directory），或是 FIFO、device 等其他型別。
+	/// 型別不符工具要求（讀取要 regular file、列目錄要 directory），或是 FIFO、device 等其他型別；
+	/// 附加的目標，以及所屬 root 的 `hardLinksReadable` 為 `false` 時的讀取對象，連結數大於 1 也算。
 	case unsupportedFileType
 
 	/// 檔案大小超過讀取上限。

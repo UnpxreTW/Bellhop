@@ -10,7 +10,7 @@
 {
   "enabled": true,
   "roots": [
-    { "path": "~/Documents/Notes", "listable": true, "writes": ["create", "append"] },
+    { "path": "~/Documents/Notes", "listable": true, "hardLinksReadable": false, "writes": ["create", "append"] },
     { "path": "/Volumes/Shared/Reports", "listable": false }
   ],
   "denies": ["~/Documents/Notes/private"],
@@ -24,6 +24,7 @@
 | `roots[].path` | 是 | 可服務的資料夾；絕對路徑或以 `~` 開頭 |
 | `roots[].listable` | 否（預設 `false`） | `false`＝只能對已知路徑查屬性與讀取，不能列目錄 |
 | `roots[].writes` | 否（預設空） | 該 root 之下允許的寫入操作：`create`、`overwrite`、`append`、`delete`、`move` 的任意組合；空＝唯讀 |
+| `roots[].hardLinksReadable` | 否（預設 `false`） | `false`＝不讀該 root 之下連結數大於 1 的檔；`true`＝照常讀取。見〈硬連結〉 |
 | `denies` | 否（預設空） | 自訂的拒絕前綴；絕對路徑或以 `~` 開頭 |
 | `permanentDelete` | 否（預設 `false`） | `false`＝刪除只能移到垃圾桶；`true` 才准真刪。不授權刪除本身，刪除仍要 root 列出 `delete` |
 
@@ -43,7 +44,20 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 2. 輸入檢查：空字串、含 NUL、相對路徑 → `invalidPath`。
 3. 字面階段（不碰檔案系統）：消去 `.`、`..`、重複斜線 → 內建硬拒（`credentialStore`）→ `denies`（`userDenied`）→ 必須落在有效 root 之下（`outsideRoots`）。前綴以路徑段為單位比對。
 4. 開啟階段：以 `O_RDONLY | O_CLOEXEC | O_NONBLOCK` 開啟，用 `F_GETPATH` 取 fd 的真實路徑，對真實路徑重做步驟 3 的三項檢查，再以 `fstat` 判型別（`unsupportedFileType`）。之後只對這個 fd 讀取。
-5. 工具層：列目錄要求 root 可列（`notListable`）；讀取上限 10 MiB（`tooLarge`）、內容須為 UTF-8（`notText`）；系統呼叫失敗 → `ioError`。
+5. 工具層：列目錄要求 root 可列（`notListable`）；讀取的檔連結數大於 1 時，要求所在的每一個 root 都准（`unsupportedFileType`，見〈硬連結〉）；讀取上限 10 MiB（`tooLarge`）、內容須為 UTF-8（`notText`）；系統呼叫失敗 → `ioError`。
+
+## 硬連結
+
+同一個檔案可以有多條路徑（硬連結），判定只看得到請求的那一條。root 之內的檔若另有一條路徑在 root 之外、在 `denies` 之下或在內建硬拒清單內，讀它就等於讀到那個位置的內容；判定流程不追查其他路徑在哪裡。
+
+所以 `file_read` 預設拒絕連結數大於 1 的一般檔（`unsupportedFileType`），連結數取自已開啟的 fd。要讀這種檔，在該 root 加上 `"hardLinksReadable": true`：
+
+- 只作用在該 root。路徑落在多個 root 之下時，每一個都要是 `true` 才准，與 `listable`、`writes` 的重疊規則同一方向。
+- 打開之後，`denies` 與內建硬拒清單仍只比對請求的那一條路徑，擋不住經由硬連結讀到的內容。只對內容來源可信的資料夾打開。
+- `file_stat` 與 `file_list` 不回傳檔案內容，不受此欄影響。
+- `append` 不看此欄，連結數大於 1 的檔一律拒絕附加。
+
+缺省值與未加入此欄之前的行為不同：原本讀得到的硬連結檔，沒寫這一欄的政策檔會改為拒讀。
 
 ## 寫入授權
 

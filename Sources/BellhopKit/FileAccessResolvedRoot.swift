@@ -28,4 +28,7 @@ internal struct FileAccessResolvedRoot: Equatable, Sendable {
 
 	/// 此 root 之下允許的寫入操作。
 	internal let writes: Set<FileAccessWriteOperation>
+
+	/// 是否允許讀取此 root 之下連結數大於 1 的檔。
+	internal let hardLinksReadable: Bool
 }
