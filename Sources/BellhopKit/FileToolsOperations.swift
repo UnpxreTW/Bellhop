@@ -79,6 +79,9 @@ extension FileTools {
 		checker: FileAccessChecker
 	) -> Result<Grant, FileAccessDenial> {
 		checker.open(requested, accepting: [.file]).flatMap { item -> Result<Grant, FileAccessDenial> in
+			guard checker.permitsReadingContents(of: item) else {
+				return .failure(.init(.unsupportedFileType, realPath: item.realPath))
+			}
 			// 大小先於讀取判斷：超限的檔一個位元組都不讀。
 			guard item.size <= maximumReadBytes else { return .failure(.init(.tooLarge, realPath: item.realPath)) }
 			let data: Data
