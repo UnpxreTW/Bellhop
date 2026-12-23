@@ -15,7 +15,7 @@ extension FileTools {
 
 	/// 已定型但**尚未註冊**進 ``BellhopServer`` 的工具。
 	///
-	/// schema 與實作已定型，可單獨審查 client 可見的介面形狀；對外工具面不含這四顆。
+	/// schema 與實作已定型，可單獨審查 client 可見的介面形狀；對外工具面不含這六顆。
 	internal static let plannedTools: [Tool] = [
 		Tool(
 			name: "file_stat",
@@ -90,6 +90,54 @@ extension FileTools {
 					])
 				]),
 				"required": .array([.string("path"), .string("operation"), .string("content")])
+			])
+		),
+		Tool(
+			name: "file_delete",
+			description: """
+				Delete a regular file inside a folder whose policy allows `delete`. The file is \
+				moved to the Trash by default; `permanent` removes it for good and is refused \
+				unless the policy turns on permanent deletion. Directories and symbolic links are \
+				refused (isError).
+				""",
+			inputSchema: .object([
+				"type": .string("object"),
+				"properties": .object([
+					"path": .object([
+						"type": .string("string"),
+						"description": .string("Absolute file path, or a path starting with ~.")
+					]),
+					"permanent": .object([
+						"type": .string("boolean"),
+						"description": .string("Remove the file instead of moving it to the Trash. Defaults to false.")
+					])
+				]),
+				"required": .array([.string("path")])
+			])
+		),
+		Tool(
+			name: "file_move",
+			description: """
+				Move or rename a regular file within the same volume. The source folder's policy must \
+				allow `delete` and `move`; the destination folder's must allow `create` and `move`, plus \
+				`overwrite` when a file already exists there (it is replaced). Missing parent directories \
+				are created where `create` is allowed. No size limit. Directories, symbolic links, \
+				files with more than one hard link, and renames that only change letter case on a \
+				case-insensitive volume are refused (isError).
+				""",
+			inputSchema: .object([
+				"type": .string("object"),
+				"properties": .object([
+					"path": .object([
+						"type": .string("string"),
+						"description": .string("Absolute path of the file to move, or a path starting with ~.")
+					]),
+					"destination": .object([
+						"type": .string("string"),
+						"description": .string("Absolute path of the new file, including its name, or a path starting with ~.")
+					])
+				]),
+				"required": .array([.string("path"), .string("destination")])
 			])
 		)
 	]
