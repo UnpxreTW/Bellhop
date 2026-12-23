@@ -14,7 +14,12 @@ Bellhop 以**啟動它的使用者權限**運行，透過 `osascript` 對 Termin
 - `window_list`、`window_layout_list`——唯讀列舉跨 App 視窗與已存 layout。視窗**標題**需宿主已授 Screen Recording 權限才讀得到；標題可能含機敏資訊（文件名、網頁標題），是一條讀取路徑。
 - `window_save_layout`——把視窗幾何快照（含 app 名與視窗標題）寫進 `~/Library/Application Support/Bellhop/layouts/`；屬本機狀態檔、不外傳。
 
-唯讀檔案工具（`file_stat`、`file_list`、`file_read`）與其存取政策模組已在 library 內，但尚未註冊為工具，不構成上列以外的讀取路徑。
+檔案工具與其存取政策模組已在 library 內，但尚未註冊為工具，不構成上列以外的讀寫路徑：
+
+- `file_stat`、`file_list`、`file_read`——唯讀：查屬性、列單層目錄、讀 UTF-8 文字。
+- `file_write`——寫入：新建、覆寫、附加 UTF-8 文字。註冊之後就是一條寫入路徑，被誘導的呼叫端可以改掉政策允許位置內的檔案內容。
+
+這些工具只能存取政策檔（`~/Library/Application Support/Bellhop/file-access-policy.json`）列出的 root；政策檔不存在或不合法＝全拒。憑證類位置有一份依路徑比對、政策蓋不掉的內建硬拒清單；root 開啟 `hardLinksReadable` 時，這份清單擋不住經由硬連結讀到的內容。寫入另須該 root 的 `writes` 逐項列出操作，缺省為唯讀。允許的結果要先寫進稽核紀錄才回給呼叫端，寫不進去就改判拒絕；寫入則在動檔案系統之前記錄，記不進去就不寫入。拒絕的紀錄盡力寫入。政策格式與判定規則見 [`docs/file-access-policy.md`](docs/file-access-policy.md)。
 
 因此使用上請注意：
 
