@@ -75,7 +75,7 @@ internal enum FileTools {
 
 	/// 組出 `isError: true` 的回傳。
 	internal static func errorResult(_ message: String) -> CallTool.Result {
-		.init(content: [.text(text: message, annotations: nil, _meta: nil)], isError: true)
+		.init(content: [.text(message)], isError: true)
 	}
 
 	// MARK: Private
@@ -123,7 +123,7 @@ internal enum FileTools {
 			} catch {
 				return denialResult(name: name, requested: requested, reason: .ioError)
 			}
-			return .init(content: [.text(text: grant.text, annotations: nil, _meta: nil)], isError: false)
+			return .init(content: [.text(grant.text)], isError: false)
 		case let .failure(denial):
 			let record: FileAccessAuditRecord = .init(
 				time: environment.now(),

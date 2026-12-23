@@ -109,13 +109,13 @@ enum TerminalTools {
 				return try await listTerminalWindows(osascriptRunner: osascriptRunner)
 			default:
 				return .init(
-					content: [.text(text: "Unknown tool: \(name)", annotations: nil, _meta: nil)],
+					content: [.text("Unknown tool: \(name)")],
 					isError: true
 				)
 			}
 		} catch {
 			return .init(
-				content: [.text(text: "Error: \(error)", annotations: nil, _meta: nil)],
+				content: [.text("Error: \(error)")],
 				isError: true
 			)
 		}
@@ -163,7 +163,7 @@ enum TerminalTools {
 		let script =
 			"tell application \"Terminal\" to do script \"\(appleScriptEscape(payload))\""
 		let out = try await osascriptRunner(script)
-		return .init(content: [.text(text: out, annotations: nil, _meta: nil)], isError: false)
+		return .init(content: [.text(out)], isError: false)
 	}
 
 	private static func runInWindow(
@@ -176,9 +176,7 @@ enum TerminalTools {
 		else {
 			return .init(
 				content: [
-					.text(
-						text: "Missing required arguments: command, window_id", annotations: nil, _meta: nil
-					)
+					.text("Missing required arguments: command, window_id")
 				],
 				isError: true
 			)
@@ -196,18 +194,15 @@ enum TerminalTools {
 		if out == "BUSY" {
 			return .init(
 				content: [
-					.text(
-						text: """
-							Window \(windowID) is busy (a program is running); refusing to inject. \
-							Pick an idle window via terminal_list_windows, or terminal_open a new one.
-							""",
-						annotations: nil, _meta: nil
-					)
+					.text("""
+						Window \(windowID) is busy (a program is running); refusing to inject. \
+						Pick an idle window via terminal_list_windows, or terminal_open a new one.
+						""")
 				],
 				isError: true
 			)
 		}
-		return .init(content: [.text(text: out, annotations: nil, _meta: nil)], isError: false)
+		return .init(content: [.text(out)], isError: false)
 	}
 
 	private static func listTerminalWindows(osascriptRunner: OsascriptRunner) async throws -> CallTool.Result {
@@ -223,10 +218,7 @@ enum TerminalTools {
 		let out = try await osascriptRunner(script)
 		return .init(
 			content: [
-				.text(
-					text: out.isEmpty ? "(no Terminal windows open)" : out,
-					annotations: nil, _meta: nil
-				)
+				.text(out.isEmpty ? "(no Terminal windows open)" : out)
 			],
 			isError: false
 		)

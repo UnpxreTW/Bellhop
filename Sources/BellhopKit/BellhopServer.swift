@@ -33,10 +33,10 @@ public enum BellhopServer {
 				""",
 			capabilities: .init(tools: .init(listChanged: false))
 		)
-		await server.withMethodHandler(ListTools.self) { _ in
+		await server.setHandler(for: ListTools.self) { _, _ in
 			ListTools.Result(tools: TerminalTools.all + ScreenTools.all + WindowTools.all)
 		}
-		await server.withMethodHandler(CallTool.self) { params in
+		await server.setHandler(for: CallTool.self) { params, _ in
 			if ScreenTools.owns(params.name) {
 				return await ScreenTools.handle(name: params.name, arguments: params.arguments)
 			}
@@ -53,6 +53,6 @@ public enum BellhopServer {
 		let server = await makeServer()
 		let transport: StdioTransport = .init()
 		try await server.start(transport: transport)
-		await server.waitUntilCompleted()
+		try await server.waitUntilFinished()
 	}
 }
