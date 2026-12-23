@@ -38,8 +38,11 @@ internal enum FileAccessReason: String, Error, Codable, Sendable, CaseIterable {
 	/// 所屬 root 的 `writes` 沒有列出所需的寫入操作；落在多個 root 之下時，任一個沒列即算。
 	case notWritable
 
-	/// 型別不符工具要求（讀取要 regular file、列目錄要 directory），或是 FIFO、device 等其他型別；
-	/// 附加的目標，以及所屬 root 的 `hardLinksReadable` 為 `false` 時的讀取對象，連結數大於 1 也算。
+	/// 要求真刪，但政策的 `permanentDelete` 為 `false`。
+	case permanentDeleteDisabled
+
+	/// 型別不符工具要求（讀取、覆寫、附加、刪除、搬移要 regular file，列目錄要 directory），或是 FIFO、device 等其他型別；
+	/// 附加與搬移的對象，以及所屬 root 的 `hardLinksReadable` 為 `false` 時的讀取對象，連結數大於 1 也算。
 	case unsupportedFileType
 
 	/// 檔案大小超過讀取上限。
@@ -48,6 +51,6 @@ internal enum FileAccessReason: String, Error, Codable, Sendable, CaseIterable {
 	/// 檔案內容不是合法 UTF-8。
 	case notText
 
-	/// 系統呼叫失敗（含路徑不存在），或稽核紀錄寫不進去。
+	/// 系統呼叫失敗（含路徑不存在）、移到垃圾桶失敗、搬移跨磁碟卷或目的地就是來源檔本身，或稽核紀錄寫不進去。
 	case ioError
 }
