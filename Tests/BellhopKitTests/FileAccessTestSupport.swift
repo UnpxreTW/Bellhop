@@ -173,7 +173,10 @@ internal final class AuditRecorder: @unchecked Sendable {
 	private var stored: [FileAccessAuditRecord] = []
 }
 
-// MARK: - 測試輔助函式
+// MARK: - 測試輔助
+
+/// 暫存目錄所在的磁碟卷是否不分大小寫。
+internal let volumeIgnoresCase: Bool = pathconf(NSTemporaryDirectory(), _PC_CASE_SENSITIVE) == 0
 
 /// 取 `CallTool.Result` 第一段 text content；非 text 回 nil。
 internal func resultText(_ result: CallTool.Result) -> String? {
