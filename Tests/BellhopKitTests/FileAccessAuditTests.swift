@@ -71,6 +71,7 @@ struct FileAccessAuditTests {
 		)
 		let denyLine: String = try #require(String(data: deny.jsonLine(), encoding: .utf8))
 		#expect(!denyLine.contains("real_path"))
+		#expect(!denyLine.contains("destination"))
 		#expect(denyLine.contains(#""reason":"invalidPath""#))
 	}
 
@@ -82,12 +83,7 @@ struct FileAccessAuditTests {
 		try fixture.writeDefaultPolicy()
 		let directory: String = fixture.base + "/log"
 		let log: FileAccessAuditLog = .init(fileURL: URL(fileURLWithPath: directory + "/audit.jsonl"))
-		let environment: FileToolsEnvironment = .init(
-			policyURL: fixture.policyURL,
-			homeDirectory: fixture.home,
-			audit: { try log.append($0) },
-			now: { Date(timeIntervalSince1970: 1_800_000_000) }
-		)
+		let environment: FileToolsEnvironment = fixture.environment(audit: { try log.append($0) })
 		_ = FileTools.handle(name: "file_read", arguments: ["path": .string(file)], environment: environment)
 		_ = FileTools.handle(name: "file_list", arguments: ["path": .string(fixture.root)], environment: environment)
 		let written: String = try String(contentsOfFile: directory + "/audit.jsonl", encoding: .utf8)
