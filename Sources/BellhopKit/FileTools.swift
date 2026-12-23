@@ -11,18 +11,19 @@ import MCP
 
 // MARK: - FileTools
 
-/// 檔案工具：唯讀的 `file_stat`、`file_list`、`file_read`，與寫入的 `file_write`。
+/// 檔案工具：唯讀的 `file_stat`、`file_list`、`file_read`，與寫入的 `file_write`、`file_delete`、`file_move`。
 ///
 /// 唯讀工具每次呼叫都重新載入 ``FileAccessPolicy``、經 ``FileAccessChecker`` 判定，並寫一行
 /// 稽核紀錄（``FileAccessAuditRecord``）。允許的存取在回傳內容之前先寫紀錄；紀錄寫不進去
 /// 時該次呼叫改判拒絕（``FileAccessReason/ioError``）。
 ///
 /// 工具 schema 已定義於 ``plannedTools``，但**尚未註冊**進 ``BellhopServer``——
-/// 對 client 曝光的工具面不含這四顆。工具層失敗依 MCP 慣例以 `isError: true` 回傳、
+/// 對 client 曝光的工具面不含這六顆。工具層失敗依 MCP 慣例以 `isError: true` 回傳、
 /// 不丟例外，訊息含原因碼與請求路徑、不含真實路徑。
 ///
 /// 本檔＝唯讀工具的分派與稽核；唯讀工具的實作在 `FileToolsOperations.swift`，`file_write` 的分派與
-/// 稽核在 `FileToolsWriting.swift`、執行在 `FileToolsWriteExecution.swift`，schema 在 `FileToolsSchemas.swift`。
+/// 稽核在 `FileToolsWriting.swift`、執行在 `FileToolsWriteExecution.swift`，`file_delete` 在
+/// `FileToolsDeleting.swift`、`file_move` 在 `FileToolsMoving.swift`，schema 在 `FileToolsSchemas.swift`。
 internal enum FileTools {
 
 	// MARK: Internal
@@ -58,6 +59,8 @@ internal enum FileTools {
 		guard plannedTools.contains(where: { $0.name == name }) else { return errorResult("Unknown tool: \(name)") }
 		// 寫入的稽核順序是「判定 → 記 → 才動」，與唯讀工具的「做完才記」不同，走自己的流程。
 		if name == "file_write" { return handleWrite(arguments: arguments, environment: environment) }
+		if name == "file_delete" { return handleDelete(arguments: arguments, environment: environment) }
+		if name == "file_move" { return handleMove(arguments: arguments, environment: environment) }
 		let requested: String = arguments?["path"]?.stringValue ?? ""
 		let outcome: Result<Grant, FileAccessDenial> = evaluate(
 			name: name,
