@@ -20,7 +20,7 @@ extension FileTools {
 
 	// MARK: Internal
 
-	/// `file_write` 可做的操作；刪除與搬移另需逐項判定，不在這個工具裡。
+	/// `file_write` 可做的操作；刪除與搬移是另外兩個工具（`file_delete`、`file_move`）。
 	internal static let writeToolOperations: Set<FileAccessWriteOperation> = [.create, .overwrite, .append]
 
 	/// `file_write` 單次可寫入的內容上限（UTF-8 位元組數，與讀取上限相同）；附加不限檔案總大小。
@@ -52,35 +52,56 @@ extension FileTools {
 		case let .success(judged):
 			(plan, checker) = judged
 		case let .failure(denial):
-			return refuse(name: name, requested: requested, denial: denial, environment: environment)
+			let paths: FileAccessAuditPaths = .init(requested: requested, real: denial.realPath)
+			return refuse(name: name, paths: paths, reason: denial.reason, environment: environment)
 		}
-		let realPath: String = plan.realPath
+		let output: WriteOutput = .init(realPath: plan.realPath, operation: operation, bytesWritten: content.count)
+		let paths: FileAccessAuditPaths = .init(requested: requested, real: plan.realPath)
+		return perform(name: name, paths: paths, output: output, environment: environment) {
+			execute(plan, content: content, checker: checker)
+		}
+	}
+
+	/// 判定通過之後的共用流程：寫允許紀錄 → 執行 → 組回傳。
+	///
+	/// 允許紀錄寫不進去時不執行；執行失敗時再記一行同路徑的拒絕。
+	///
+	/// - Parameters:
+	///   - name: 工具名。
+	///   - paths: 請求路徑與判定階段取得的真實路徑。
+	///   - output: 執行成功時回給 client 的內容。
+	///   - environment: 外部相依。
+	///   - action: 實際改動檔案系統的動作。
+	internal static func perform(
+		name: String,
+		paths: FileAccessAuditPaths,
+		output: some Encodable,
+		environment: FileToolsEnvironment,
+		action: () -> Result<Void, FileAccessReason>
+	) -> CallTool.Result {
 		do {
-			try environment.audit(record(requested, realPath: realPath, reason: nil, environment: environment))
+			try environment.audit(record(paths, tool: name, reason: nil, environment: environment))
 		} catch {
-			return denialResult(name: name, requested: requested, reason: .ioError)
+			return denialResult(name: name, requested: paths.requested, reason: .ioError)
 		}
-		let output: WriteOutput = .init(realPath: realPath, operation: operation, bytesWritten: content.count)
-		let outcome: Result<Grant, FileAccessDenial> = execute(plan, content: content, checker: checker)
-			.mapError { FileAccessDenial($0, realPath: realPath) }
-			.flatMap { grant(output, realPath: realPath) }
+		let outcome: Result<Grant, FileAccessDenial> = action()
+			.mapError { FileAccessDenial($0) }
+			.flatMap { grant(output, realPath: paths.real ?? paths.requested) }
 		switch outcome {
 		case let .success(granted):
 			return .init(content: [.text(granted.text)], isError: false)
 		case let .failure(denial):
-			return refuse(name: name, requested: requested, denial: denial, environment: environment)
+			return refuse(name: name, paths: paths, reason: denial.reason, environment: environment)
 		}
 	}
 
-	// MARK: Private
-
 	/// 大小上限、載入政策、判定；不改動檔案系統。
 	///
-	/// 大小先於判定：超限的內容不碰檔案系統。
-	private static func judge(
+	/// 大小先於判定：超限的內容不碰檔案系統。不帶內容的操作省略 `size`。
+	internal static func judge(
 		_ requested: String,
 		operation: FileAccessWriteOperation,
-		size: Int,
+		size: Int = 0,
 		environment: FileToolsEnvironment
 	) -> Result<(FileAccessWritePlan, FileAccessChecker), FileAccessDenial> {
 		guard size <= maximumWriteBytes else { return .failure(.init(.tooLarge)) }
@@ -91,38 +112,45 @@ extension FileTools {
 		return checker.planWrite(requested, operation: operation).map { ($0, checker) }
 	}
 
-	/// 組一行 `file_write` 的稽核紀錄；`reason` 為 nil＝允許。
+	/// 寫一行拒絕紀錄並組出拒絕回傳。
+	///
+	/// - Parameters:
+	///   - name: 工具名。
+	///   - paths: 請求路徑與已取得的真實路徑。
+	///   - reason: 拒絕原因。
+	///   - refusedPath: 錯誤訊息裡指出的請求路徑；省略時為 `paths.requested`，搬移被目的端擋下時傳目的路徑。
+	///   - environment: 外部相依。
+	internal static func refuse(
+		name: String,
+		paths: FileAccessAuditPaths,
+		reason: FileAccessReason,
+		refusedPath: String? = nil,
+		environment: FileToolsEnvironment
+	) -> CallTool.Result {
+		let line: FileAccessAuditRecord = record(paths, tool: name, reason: reason, environment: environment)
+		// 拒絕已是終局：紀錄寫不進去也不會改變結果，故不讓寫入錯誤蓋掉原本的原因碼。
+		try? environment.audit(line)
+		return denialResult(name: name, requested: refusedPath ?? paths.requested, reason: reason)
+	}
+
+	// MARK: Private
+
+	/// 組一行寫入工具的稽核紀錄；`reason` 為 nil＝允許。
 	private static func record(
-		_ requested: String,
-		realPath: String?,
+		_ paths: FileAccessAuditPaths,
+		tool: String,
 		reason: FileAccessReason?,
 		environment: FileToolsEnvironment
 	) -> FileAccessAuditRecord {
 		.init(
 			time: environment.now(),
-			tool: "file_write",
-			requestedPath: requested,
-			realPath: realPath,
+			tool: tool,
+			requestedPath: paths.requested,
+			realPath: paths.real,
 			outcome: reason == nil ? .allow : .deny,
-			reason: reason
+			reason: reason,
+			requestedDestination: paths.requestedDestination,
+			realDestination: paths.realDestination
 		)
-	}
-
-	/// 寫一行拒絕紀錄並組出拒絕回傳。
-	private static func refuse(
-		name: String,
-		requested: String,
-		denial: FileAccessDenial,
-		environment: FileToolsEnvironment
-	) -> CallTool.Result {
-		let line: FileAccessAuditRecord = record(
-			requested,
-			realPath: denial.realPath,
-			reason: denial.reason,
-			environment: environment
-		)
-		// 拒絕已是終局：紀錄寫不進去也不會改變結果，故不讓寫入錯誤蓋掉原本的原因碼。
-		try? environment.audit(line)
-		return denialResult(name: name, requested: requested, reason: denial.reason)
 	}
 }

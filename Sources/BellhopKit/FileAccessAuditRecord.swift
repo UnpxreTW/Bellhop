@@ -14,7 +14,8 @@ import Foundation
 ///
 /// 只記存取的中繼資料——不記檔案內容，也不記列目錄得到的檔名。編碼為單行 JSON
 /// （``jsonLine()``），鍵為 `time`、`tool`、`requested_path`、`real_path`（取得了才有）、
-/// `result`（`allow`／`deny`）、`reason`（允許時為 `null`）。
+/// `result`（`allow`／`deny`）、`reason`（允許時為 `null`）；搬移另有 `requested_destination` 與
+/// `real_destination`（取得了才有）。
 internal struct FileAccessAuditRecord: Encodable, Equatable, Sendable {
 
 	// MARK: Internal
@@ -47,13 +48,21 @@ internal struct FileAccessAuditRecord: Encodable, Equatable, Sendable {
 	/// 拒絕原因；允許時為 nil。
 	internal let reason: FileAccessReason?
 
-	/// 依鍵名規格編碼；`reason` 一律輸出（允許時為 `null`），`real_path` 取得了才輸出。
+	/// client 送來的目的路徑；只有搬移會有。
+	internal var requestedDestination: String?
+
+	/// 目的端的真實路徑；只有搬移會有，未走到開啟階段時為 nil。
+	internal var realDestination: String?
+
+	/// 依鍵名規格編碼；`reason` 一律輸出（允許時為 `null`），`real_path` 與目的端兩欄有值才輸出。
 	internal func encode(to encoder: any Encoder) throws {
 		var container: KeyedEncodingContainer<CodingKeys> = encoder.container(keyedBy: CodingKeys.self)
 		try container.encode(time.formatted(.iso8601), forKey: .time)
 		try container.encode(tool, forKey: .tool)
 		try container.encode(requestedPath, forKey: .requestedPath)
 		try container.encodeIfPresent(realPath, forKey: .realPath)
+		try container.encodeIfPresent(requestedDestination, forKey: .requestedDestination)
+		try container.encodeIfPresent(realDestination, forKey: .realDestination)
 		try container.encode(outcome, forKey: .outcome)
 		try container.encode(reason, forKey: .reason)
 	}
@@ -75,6 +84,8 @@ internal struct FileAccessAuditRecord: Encodable, Equatable, Sendable {
 		case tool
 		case requestedPath = "requested_path"
 		case realPath = "real_path"
+		case requestedDestination = "requested_destination"
+		case realDestination = "real_destination"
 		case outcome = "result"
 		case reason
 	}

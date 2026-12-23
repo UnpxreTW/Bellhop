@@ -13,7 +13,8 @@ import Darwin
 /// 通過判定、尚未執行的一次寫入：持有目標路徑上已存在的最深一層目錄的 fd，釋放時關閉。
 ///
 /// 判定與執行分成兩步，中間先寫稽核紀錄——紀錄寫不進去時丟掉這個物件即可，檔案系統一點都沒動。
-/// 執行時只以這個 fd 為起點用 `mkdirat`／`openat`／`renameatx_np`，不再以路徑重新解析。
+/// 執行時只以這個 fd 為起點用 `mkdirat`／`openat`／`renameatx_np`／`unlinkat`，不再以路徑重新解析；
+/// 移到垃圾桶是例外（系統只提供以路徑操作的介面），見 ``FileTools/executeDelete(_:permanent:checker:trash:)``。
 internal final class FileAccessWritePlan {
 
 	// MARK: Lifecycle
@@ -25,7 +26,7 @@ internal final class FileAccessWritePlan {
 	///   - directoryPath: 該 fd 的真實路徑（`F_GETPATH`）。
 	///   - missingDirectories: 該目錄之下還不存在、執行時要依序建立的目錄名。
 	///   - name: 目標的檔名。
-	///   - operation: 寫入操作（`create`、`overwrite`、`append` 之一）。
+	///   - operation: 寫入操作（`create`、`overwrite`、`append`、`delete` 之一）。
 	internal init(
 		directory: Int32,
 		directoryPath: String,

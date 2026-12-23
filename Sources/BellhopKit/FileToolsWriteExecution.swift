@@ -32,23 +32,9 @@ extension FileTools {
 		content: Data,
 		checker: FileAccessChecker
 	) -> Result<Void, FileAccessReason> {
-		var directory: Int32 = plan.directory
-		var directoryPath: String = plan.directoryPath
+		guard let directory: Int32 = makeMissingDirectories(of: plan) else { return .failure(.ioError) }
 		defer {
 			if directory != plan.directory { close(directory) }
-		}
-		for component in plan.missingDirectories {
-			guard mkdirat(directory, component, 0o755) == 0 || errno == EEXIST else { return .failure(.ioError) }
-			// 判定之後同名項目可能被換成 symlink：O_NOFOLLOW 讓它開不起來，真實路徑再確認一次位置。
-			let next: Int32 = openat(directory, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-			guard next >= 0 else { return .failure(.ioError) }
-			if directory != plan.directory { close(directory) }
-			directory = next
-			directoryPath = FileAccessPath.lexicallyNormalized(directoryPath + "/" + component)
-			guard
-				let actual: String = FileAccessPath.path(ofDescriptor: next),
-				FileAccessPath.sameBytes(actual, directoryPath)
-			else { return .failure(.ioError) }
 		}
 		guard plan.operation != .append else { return append(content, named: plan.name, in: directory, checker: checker) }
 		// 判定之後目錄本身可能被搬到 root 之外（目錄 fd 跟著 inode 走）：換上之前以 fd 的真實路徑再判一次。
@@ -58,7 +44,39 @@ extension FileTools {
 		return replace(plan.name, in: directory, with: content, swapping: plan.operation == .overwrite)
 	}
 
+	/// 依序建立計畫中缺的目錄，回傳目標所在目錄的 fd；任一層失敗回 nil，已建立的目錄不回收。
+	///
+	/// 沒有缺的目錄時回傳的就是 ``FileAccessWritePlan/directory``；是另一個 fd 時由呼叫端關閉。
+	internal static func makeMissingDirectories(of plan: FileAccessWritePlan) -> Int32? {
+		var directory: Int32 = plan.directory
+		var directoryPath: String = plan.directoryPath
+		for component in plan.missingDirectories {
+			directoryPath = FileAccessPath.lexicallyNormalized(directoryPath + "/" + component)
+			let next: Int32? = makeDirectory(named: component, in: directory, expecting: directoryPath)
+			if directory != plan.directory { close(directory) }
+			guard let next else { return nil }
+			directory = next
+		}
+		return directory
+	}
+
 	// MARK: Private
+
+	/// 建立一層目錄並開啟它；失敗、或開啟後的真實路徑不是 `expectedPath` 時回 nil。
+	private static func makeDirectory(named name: String, in parent: Int32, expecting expectedPath: String) -> Int32? {
+		guard mkdirat(parent, name, 0o755) == 0 || errno == EEXIST else { return nil }
+		// 判定之後同名項目可能被換成 symlink：O_NOFOLLOW 讓它開不起來，真實路徑再確認一次位置。
+		let descriptor: Int32 = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+		guard descriptor >= 0 else { return nil }
+		guard
+			let actual: String = FileAccessPath.path(ofDescriptor: descriptor),
+			FileAccessPath.sameBytes(actual, expectedPath)
+		else {
+			close(descriptor)
+			return nil
+		}
+		return descriptor
+	}
 
 	/// 附加：以 `O_APPEND | O_NOFOLLOW` 開啟既有檔，確認仍是連結數為 1 的一般檔、真實路徑仍准附加後才寫。
 	private static func append(

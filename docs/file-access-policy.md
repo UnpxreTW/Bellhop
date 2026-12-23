@@ -1,6 +1,6 @@
 # 檔案存取政策
 
-`BellhopKit` 內含一組檔案工具——唯讀的 `file_stat`、`file_list`、`file_read`，與寫入的 `file_write`（新建、覆寫、附加）——與其存取政策檢查。這四個工具**尚未註冊**進 MCP server，client 看不到也呼叫不到；本文件說明政策檔格式與判定規則。刪除與搬移已可在政策檔授權（見〈寫入授權〉），但尚無對應的工具。完整說明見原始碼 DocC（`FileAccessPolicy`、`FileAccessChecker`、`FileAccessCredentialStores`、`FileTools`）。
+`BellhopKit` 內含一組檔案工具——唯讀的 `file_stat`、`file_list`、`file_read`，與寫入的 `file_write`（新建、覆寫、附加）、`file_delete`（刪除）、`file_move`（搬移）——與其存取政策檢查。這六個工具**尚未註冊**進 MCP server，client 看不到也呼叫不到；本文件說明政策檔格式與判定規則。完整說明見原始碼 DocC（`FileAccessPolicy`、`FileAccessChecker`、`FileAccessCredentialStores`、`FileTools`）。
 
 ## 政策檔
 
@@ -55,7 +55,7 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 - 只作用在該 root。路徑落在多個 root 之下時，每一個都要是 `true` 才准，與 `listable`、`writes` 的重疊規則同一方向。
 - 打開之後，`denies` 與內建硬拒清單仍只比對請求的那一條路徑，擋不住經由硬連結讀到的內容。只對內容來源可信的資料夾打開。
 - `file_stat` 與 `file_list` 不回傳檔案內容，不受此欄影響。
-- `append` 不看此欄，連結數大於 1 的檔一律拒絕附加。
+- `append` 與 `file_move` 不看此欄，連結數大於 1 的檔一律拒絕附加與搬移。
 
 缺省值與未加入此欄之前的行為不同：原本讀得到的硬連結檔，沒寫這一欄的政策檔會改為拒讀。
 
@@ -63,11 +63,11 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 
 寫入判定沿用上節步驟 1–3（政策、輸入、內建硬拒、`denies`、root），再要求路徑所在的每一個 root 的 `writes` 都列出該操作；任一個沒列 → `notWritable`。重疊的 root 之間取較嚴的一側，與 `listable` 的重疊規則同一方向（任一個 root 不可列，該處即不可列）；只有有效（存在）的 root 參與這項比較，不存在的 root 不算。內建硬拒清單與 `denies` 對寫入同樣生效，以政策檔所在目錄或其下為目標的寫入一律拒絕。
 
-判定只看目標路徑本身與它的祖先，不看它底下的內容。刪除或搬移一個目錄會牽動其下所有項目（包括被拒的位置、或屬於較嚴 root 的位置）；目標本身是政策檔所在目錄的上層時，也會牽動政策檔；寫入工具對目錄做這兩種操作時，須另行逐項判定或直接拒絕。
+判定只看目標路徑本身與它的祖先，不看它底下的內容。刪除或搬移一個目錄會牽動其下所有項目（包括被拒的位置、或屬於較嚴 root 的位置）；目標本身是政策檔所在目錄的上層時，也會牽動政策檔；對目錄做這兩種操作的工具須另行逐項判定或直接拒絕。`file_delete` 與 `file_move` 採直接拒絕。
 
 `move` 除了來源與目的兩端都要列出 `move`，另要求來源端可 `delete`、目的端可 `create`；目的已有同名項目時目的端另需 `overwrite`。
 
-## 寫入工具
+## 寫入工具（`file_write`）
 
 `file_write` 參數為 `path`、`operation`（`create`、`overwrite`、`append` 之一）、`content`（UTF-8 文字，單次最多 10 MiB，超過 → `tooLarge`；附加不限檔案總大小）。`operation` 不是這三種、或缺 `content` 時直接回錯，不寫稽核紀錄。
 
@@ -84,6 +84,33 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 
 步驟 5 失敗時暫存檔會刪除，但已建立的目錄不回收。附加在寫到一半失敗時，已寫進的部分不回收。
 
+## 刪除工具
+
+`file_delete` 參數為 `path` 與選填的 `permanent`（預設 `false`；缺少或不是布林時同 `false`）。只收一般檔，目錄與 symlink 一律拒絕。
+
+1. 照〈寫入工具（`file_write`）〉步驟 1–2 判定 `delete`；父目錄不存在 → `ioError`。
+2. 目標現況（不追蹤 symlink）：不存在 → `ioError`；不是一般檔 → `unsupportedFileType`。連結數不限：刪除只移除這一個名字。
+3. `permanent` 為 `true` 而政策的 `permanentDelete` 不是 `true` → `permanentDeleteDisabled`，檔案不動、也不會改成移到垃圾桶。
+4. 寫允許紀錄；寫不進去 → `ioError`，檔案系統不動。
+5. 執行之前，以父目錄 fd 的真實路徑再判一次，並確認目標仍是一般檔。
+   - 預設：移到系統垃圾桶。失敗（例如該磁碟卷沒有垃圾桶）→ `ioError`，不會改成真刪。系統的垃圾桶介面只收路徑，最後一次判定與實際移動之間仍有極短的空窗；移動之後確認原本的檔案已不在原處，仍在 → `ioError`。
+   - `permanent`：以父目錄 fd 為起點 `unlinkat`。
+
+## 搬移工具
+
+`file_move` 參數為 `path`（來源）與 `destination`（目的路徑，含檔名，不是目的資料夾）。改名是同一個資料夾內的搬移。只收連結數為 1 的一般檔，目錄與 symlink 一律拒絕；內容不經過工具，沒有大小上限。
+
+1. 來源端照〈寫入工具（`file_write`）〉步驟 1–2 判定 `delete` 與 `move`（字面路徑與真實路徑都要准）；不存在 → `ioError`，不是一般檔或連結數大於 1 → `unsupportedFileType`（這種檔可能另有一條在 root 之外的路徑，搬進 `hardLinksReadable` 為 `true` 的 root 就讀得到那個位置的內容）。
+2. 目的端照〈寫入工具（`file_write`）〉步驟 1–2 判定 `create` 與 `move`，缺的父目錄同 `create` 處理。已有同名項目時另需 `overwrite`（沒列 → `notWritable`），且該項目必須是一般檔（目錄、symlink 等 → `unsupportedFileType`）。
+3. 兩端不在同一個磁碟卷 → `ioError`，不會改成複製再刪除。目的地就是來源檔本身（含經 symlink 目錄繞回原處，以及在不分大小寫的磁碟卷上只改大小寫）時不會搬移：沒列 `overwrite` → `notWritable`，有列 → `ioError`。
+4. 寫允許紀錄；寫不進去 → `ioError`，檔案系統不動。
+5. 執行之前，以兩端目錄 fd 的真實路徑各再判一次；建立缺的目錄同 `file_write`。
+   - 目的地沒有同名項目：以 `renameatx_np` 的 `RENAME_EXCL` 搬移，判定之後才出現的同名項目不會被蓋掉。
+   - 取代既有檔：以 `RENAME_SWAP` 對調兩個檔名，確認兩邊都是預期的一般檔之後，刪掉換到來源檔名下的舊檔（不進垃圾桶，與 `overwrite` 相同）。舊檔有極短的時間出現在來源的檔名下，別的程式若剛好在確認與刪除之間以同名檔取代它，被刪掉的會是那個新檔。
+   - 搬到的不是判定時的那個檔、它在判定之後多了硬連結、或被取代的不是一般檔時，搬回去並回 `unsupportedFileType`。舊檔刪不掉時也對調回去，回 `ioError`；搬回去本身失敗同樣回 `ioError`。
+
+步驟 5 失敗時已建立的目錄不回收。錯誤訊息裡的路徑是判定時被拒的那一端；執行階段才失敗時一律是來源路徑。
+
 ## 稽核紀錄
 
-通過參數檢查的每次呼叫寫一行 JSON（`file_write` 執行失敗時兩行，見下）到 `~/Library/Application Support/Bellhop/file-access-audit.jsonl`（目錄 0700、檔案 0600、附加寫入），欄位為 `time`、`tool`、`requested_path`、`real_path`（取得了才有）、`result`、`reason`。不記檔案內容與列出的檔名。紀錄寫不進去時，該次呼叫改判拒絕（`ioError`）。唯讀工具在存取之後記錄；`file_write` 在動檔案系統之前記錄，記完之後執行才失敗時，會再記一行同路徑的拒絕（原因碼照失敗處）。
+通過參數檢查的每次呼叫寫一行 JSON（`file_write`、`file_delete`、`file_move` 執行失敗時兩行，見下）到 `~/Library/Application Support/Bellhop/file-access-audit.jsonl`（目錄 0700、檔案 0600、附加寫入），欄位為 `time`、`tool`、`requested_path`、`real_path`（取得了才有）、`result`、`reason`；`file_move` 另有 `requested_destination` 與 `real_destination`（取得了才有），兩個路徑記在同一行。不記檔案內容與列出的檔名。紀錄寫不進去時，該次呼叫改判拒絕（`ioError`）。唯讀工具在存取之後記錄；`file_write`、`file_delete`、`file_move` 在動檔案系統之前記錄，記完之後執行才失敗時，會再記一行同路徑的拒絕（原因碼照失敗處）。
