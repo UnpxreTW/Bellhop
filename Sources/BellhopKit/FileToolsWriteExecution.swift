@@ -32,16 +32,35 @@ extension FileTools {
 		content: Data,
 		checker: FileAccessChecker
 	) -> Result<Void, FileAccessReason> {
+		let refreshed: FileAccessChecker = checker.refreshed()
 		guard let directory: Int32 = makeMissingDirectories(of: plan) else { return .failure(.ioError) }
 		defer {
 			if directory != plan.directory { close(directory) }
 		}
-		guard plan.operation != .append else { return append(content, named: plan.name, in: directory, checker: checker) }
-		// 判定之後目錄本身可能被搬到 root 之外（目錄 fd 跟著 inode 走）：換上之前以 fd 的真實路徑再判一次。
-		guard let currentPath: String = FileAccessPath.path(ofDescriptor: directory) else { return .failure(.ioError) }
-		let target: String = FileAccessPath.lexicallyNormalized(currentPath + "/" + plan.name)
-		if case let .failure(reason) = checker.permits(plan.operation, at: target) { return .failure(reason) }
-		return replace(plan.name, in: directory, with: content, swapping: plan.operation == .overwrite)
+		return currentEntry(plan.name, in: directory, permitting: [plan.operation], checkers: (checker, refreshed))
+			.flatMap { entry -> Result<Void, FileAccessReason> in
+				guard plan.operation != .create else { return replace(plan.name, in: directory, with: content, replacing: nil) }
+				guard case let .found(_, status) = entry else { return .failure(.ioError) }
+				return plan.operation == .append
+					? append(content, named: plan.name, in: directory, judged: status, checker: checker)
+					: replace(plan.name, in: directory, with: content, replacing: status)
+			}
+	}
+
+	/// 動手之前以目錄 fd 此刻的真實路徑與目標此刻的實際檔名重判，回傳查到的項目。
+	///
+	/// 判定之後目錄可能被搬到 root 之外（目錄 fd 跟著 inode 走），目標與 root 也可能被改名或換掉。
+	/// `checkers` 是判定時的那一份與動手之前重新解析的那一份（``FileAccessChecker/refreshed()``），兩份都要准。
+	internal static func currentEntry(
+		_ name: String,
+		in directory: Int32,
+		permitting operations: [FileAccessWriteOperation],
+		checkers: (judged: FileAccessChecker, refreshed: FileAccessChecker)
+	) -> Result<FileAccessDirectoryEntry, FileAccessReason> {
+		guard let directoryPath: String = FileAccessPath.path(ofDescriptor: directory) else { return .failure(.ioError) }
+		return checkers.judged
+			.judgeEntry(name, in: directory, at: directoryPath, permitting: operations, alsoBy: checkers.refreshed)
+			.mapError(\.reason)
 	}
 
 	/// 依序建立計畫中缺的目錄，回傳目標所在目錄的 fd；任一層失敗回 nil，已建立的目錄不回收。
@@ -78,11 +97,13 @@ extension FileTools {
 		return descriptor
 	}
 
-	/// 附加：以 `O_APPEND | O_NOFOLLOW` 開啟既有檔，確認仍是連結數為 1 的一般檔、真實路徑仍准附加後才寫。
+	/// 附加：以 `O_APPEND | O_NOFOLLOW` 開啟既有檔，確認是剛才重判的那個檔（`judged`）、仍是連結數為 1 的
+	/// 一般檔、真實路徑仍准附加後才寫。
 	private static func append(
 		_ content: Data,
 		named name: String,
 		in directory: Int32,
+		judged: stat,
 		checker: FileAccessChecker
 	) -> Result<Void, FileAccessReason> {
 		let descriptor: Int32 = openat(directory, name, O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
@@ -91,6 +112,7 @@ extension FileTools {
 		var status: stat = .init()
 		guard fstat(descriptor, &status) == 0 else { return .failure(.ioError) }
 		guard
+			FileAccessDirectoryEntry.isSameItem(status, judged),
 			FileAccessItemKind(mode: status.st_mode) == .file,
 			status.st_nlink == 1
 		else { return .failure(.unsupportedFileType) }
@@ -101,20 +123,16 @@ extension FileTools {
 
 	/// 新建或覆寫：內容先寫進同目錄的暫存檔，再以 `renameatx_np` 一次換上。
 	///
-	/// 覆寫時暫存檔沿用既有檔此刻的 rwx 權限位元（不沿用 setuid、setgid、sticky：新內容由 client 決定，
-	/// 沿用會造出內容任意的 setuid 檔）；換上之後暫存檔名底下是被換下的舊項目，確認是一般檔才刪，
-	/// 不是（判定之後被換成目錄等）就換回去並回 ``FileAccessReason/unsupportedFileType``。
+	/// `existing` 是要覆寫的既有檔（剛才重判的那個），新建時為 nil。覆寫時暫存檔沿用它的 rwx 權限位元（不沿用 setuid、setgid、sticky：新內容由 client 決定，
+	/// 沿用會造出內容任意的 setuid 檔）；換上之後暫存檔名底下是被換下的舊項目，確認就是那個既有檔才刪，
+	/// 不是（重判之後被換成別的檔或目錄等）就換回去並回 ``FileAccessReason/unsupportedFileType``。
 	private static func replace(
 		_ name: String,
 		in directory: Int32,
 		with content: Data,
-		swapping: Bool
+		replacing existing: stat?
 	) -> Result<Void, FileAccessReason> {
-		var existing: stat = .init()
-		if swapping {
-			guard fstatat(directory, name, &existing, AT_SYMLINK_NOFOLLOW) == 0 else { return .failure(.ioError) }
-		}
-		let mode: mode_t? = swapping ? existing.st_mode & 0o777 : nil
+		let mode: mode_t? = existing.map { $0.st_mode & 0o777 }
 		let temporary: String = ".bellhop-write-\(UUID().uuidString).tmp"
 		let descriptor: Int32 = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
 		guard descriptor >= 0 else { return .failure(.ioError) }
@@ -122,7 +140,7 @@ extension FileTools {
 			&& (mode.map { fchmod(descriptor, $0) == 0 } ?? true)
 			&& fsync(descriptor) == 0
 		close(descriptor)
-		let flags: UInt32 = .init(swapping ? RENAME_SWAP : RENAME_EXCL)
+		let flags: UInt32 = .init(existing == nil ? RENAME_EXCL : RENAME_SWAP)
 		guard
 			prepared,
 			renameatx_np(directory, temporary, directory, name, flags) == 0
@@ -130,11 +148,12 @@ extension FileTools {
 			unlinkat(directory, temporary, 0)
 			return .failure(.ioError)
 		}
-		guard swapping else { return .success(()) }
+		guard let existing else { return .success(()) }
 		var status: stat = .init()
-		let replacedIsFile: Bool = fstatat(directory, temporary, &status, AT_SYMLINK_NOFOLLOW) == 0
+		let replacedIsExisting: Bool = fstatat(directory, temporary, &status, AT_SYMLINK_NOFOLLOW) == 0
+			&& FileAccessDirectoryEntry.isSameItem(status, existing)
 			&& FileAccessItemKind(mode: status.st_mode) == .file
-		guard replacedIsFile else {
+		guard replacedIsExisting else {
 			// 換回失敗時兩個名字都不動：被換下的項目不是本工具的，不能刪。
 			guard renameatx_np(directory, temporary, directory, name, flags) == 0 else { return .failure(.ioError) }
 			unlinkat(directory, temporary, 0)
