@@ -250,8 +250,3 @@ struct FileToolsMoveTests {
 		#expect(try names(in: inbox(fixture)) == ["a.txt"])
 	}
 }
-
-// MARK: - 測試輔助
-
-/// 暫存目錄所在的磁碟卷是否不分大小寫。
-private let volumeIgnoresCase: Bool = FileManager.default.fileExists(atPath: NSTemporaryDirectory().uppercased())
