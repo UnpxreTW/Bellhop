@@ -23,12 +23,20 @@ internal final class FileAccessOpenedItem {
 	///
 	/// - Parameters:
 	///   - descriptor: 開啟階段取得的 fd。
-	///   - realPath: `F_GETPATH` 取得的真實路徑。
+	///   - realPath: 請求路徑自己的實際名稱（完整路徑）；目錄與 `descriptorPath` 相同。
+	///   - descriptorPath: `F_GETPATH` 取得的真實路徑。
 	///   - root: 命中的 root。
 	///   - status: `fstat` 結果。
-	internal init(descriptor: Int32, realPath: String, root: FileAccessResolvedRoot, status: stat) {
+	internal init(
+		descriptor: Int32,
+		realPath: String,
+		descriptorPath: String,
+		root: FileAccessResolvedRoot,
+		status: stat
+	) {
 		self.descriptor = descriptor
 		self.realPath = realPath
+		self.descriptorPath = descriptorPath
 		self.root = root
 		self.kind = FileAccessItemKind(mode: status.st_mode)
 		self.size = Int64(status.st_size)
@@ -46,8 +54,13 @@ internal final class FileAccessOpenedItem {
 	/// 開啟中的 fd。
 	internal let descriptor: Int32
 
-	/// fd 的真實路徑。
+	/// 請求路徑自己的實際名稱（完整路徑），回傳與稽核紀錄用這一個。
+	///
+	/// 檔案有硬連結時，``descriptorPath`` 可能是同一個檔的另一個名稱；這一個是請求的那一條。
 	internal let realPath: String
+
+	/// 開啟當下由 fd 取得的真實路徑（`F_GETPATH`）。
+	internal let descriptorPath: String
 
 	/// 命中的 root。
 	internal let root: FileAccessResolvedRoot
