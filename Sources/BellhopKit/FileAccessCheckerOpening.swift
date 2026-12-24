@@ -18,7 +18,8 @@ extension FileAccessChecker {
 
 	// MARK: Internal
 
-	/// 判定並開啟一條路徑：字面階段通過後開啟、以 fd 的真實路徑重驗、再判型別。
+	/// 判定並開啟一條路徑：字面階段通過後開啟、以 fd 的真實路徑重驗、再判型別；一般檔另以請求路徑自己的實際
+	/// 名稱重驗一次（``entryPath(of:matching:)``），兩個名稱都要准。
 	///
 	/// 開啟帶 `O_NONBLOCK`，所以 FIFO 不會在 `open(2)` 卡住，之後由型別檢查拒絕。
 	///
@@ -39,47 +40,104 @@ extension FileAccessChecker {
 		}
 		let descriptor: Int32 = Darwin.open(normalized, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
 		guard descriptor >= 0 else { return .failure(.init(.ioError)) }
-		let result: Result<FileAccessOpenedItem, FileAccessDenial> = inspect(descriptor: descriptor, accepting: accepting)
+		let result: Result<FileAccessOpenedItem, FileAccessDenial> = inspect(
+			descriptor: descriptor,
+			requested: normalized,
+			accepting: accepting
+		)
 		if case .failure = result { close(descriptor) }
 		return result
 	}
 
-	/// 是否准許讀出一個已開啟項目的內容：一般檔連結數大於 1 時，要求真實路徑所在的**每一個** root 都准。
+	/// 讀出一個已開啟項目的內容之前的判定，准許時為 nil：一般檔連結數大於 1 時，要求兩個名稱所在的**每一個** root 都准。
 	///
 	/// 連結數取自開啟階段對 fd 的 `fstat`，不另以路徑查詢，所以檢查之後路徑被換掉也不影響。
-	/// 重疊的 root 之間取較嚴的一側，與 `listable`、`writes` 的重疊規則同一方向。
+	/// 兩個名稱是 ``FileAccessOpenedItem/realPath`` 與 ``FileAccessOpenedItem/descriptorPath``；重疊的 root 之間取
+	/// 較嚴的一側，與 `listable`、`writes` 的重疊規則同一方向。
 	///
 	/// - Note: 只查屬性的工具不必呼叫；凡是會回傳檔案內容的工具都要先通過這一項。
-	internal func permitsReadingContents(of item: FileAccessOpenedItem) -> Bool {
+	/// - Returns: 不准時為 ``FileAccessReason/unsupportedFileType``，帶沒通過的那個名稱。
+	internal func readingDenial(of item: FileAccessOpenedItem) -> FileAccessDenial? {
 		guard
 			item.kind == .file,
 			item.linkCount > 1
-		else { return true }
-		return matchingRoots(of: item.realPath).allSatisfy(\.hardLinksReadable)
+		else { return nil }
+		let refused: String? = [item.realPath, item.descriptorPath].first { path -> Bool in
+			!matchingRoots(of: path).allSatisfy(\.hardLinksReadable)
+		}
+		return refused.map { .init(.unsupportedFileType, realPath: $0) }
+	}
+
+	/// 請求路徑自己的實際名稱，並確認它就是已開啟的那個項目。
+	///
+	/// 名稱來源是 ``FileAccessPath/located(_:)``：解析 symlink 之後，父目錄的真實路徑接上目錄清單裡的檔名。
+	/// 目錄清單取不到名稱時，只有連結數為 1 的檔可以沿用解析得到的檔名。
+	///
+	/// - Parameters:
+	///   - path: 字面正規化後的請求路徑。
+	///   - status: 已開啟項目的 `fstat` 結果。
+	/// - Returns: 實際路徑；判不出名稱，或該路徑上已不是同一個項目時為 nil。
+	internal static func entryPath(of path: String, matching status: stat) -> String? {
+		guard
+			let located: FileAccessPath.Located = FileAccessPath.located(path),
+			located.isListed || status.st_nlink == 1
+		else { return nil }
+		var found: stat = .init()
+		guard
+			lstat(located.path, &found) == 0,
+			FileAccessDirectoryEntry.isSameItem(found, status)
+		else { return nil }
+		return located.path
 	}
 
 	// MARK: Private
 
-	/// 開啟後的檢查：真實路徑重驗三項、`fstat` 判型別。失敗時 fd 由呼叫端關閉。
+	/// 開啟後的檢查：真實路徑重驗三項、`fstat` 判型別、一般檔再以請求路徑的實際名稱重驗三項。失敗時 fd 由
+	/// 呼叫端關閉。
 	private func inspect(
 		descriptor: Int32,
+		requested: String,
 		accepting: Set<FileAccessItemKind>
 	) -> Result<FileAccessOpenedItem, FileAccessDenial> {
-		guard let realPath: String = FileAccessPath.path(ofDescriptor: descriptor) else { return .failure(.init(.ioError)) }
-		let root: FileAccessResolvedRoot
-		switch check(realPath) {
+		guard let descriptorPath: String = FileAccessPath.path(ofDescriptor: descriptor) else {
+			return .failure(.init(.ioError))
+		}
+		var root: FileAccessResolvedRoot
+		switch check(descriptorPath) {
 		case let .success(matched):
 			root = matched
 		case let .failure(reason):
-			return .failure(.init(reason, realPath: realPath))
+			return .failure(.init(reason, realPath: descriptorPath))
 		}
 		var status: stat = .init()
-		guard fstat(descriptor, &status) == 0 else { return .failure(.init(.ioError, realPath: realPath)) }
+		guard fstat(descriptor, &status) == 0 else { return .failure(.init(.ioError, realPath: descriptorPath)) }
 		let kind: FileAccessItemKind = .init(mode: status.st_mode)
 		guard
 			kind == .file || kind == .directory,
 			accepting.contains(kind)
-		else { return .failure(.init(.unsupportedFileType, realPath: realPath)) }
-		return .success(.init(descriptor: descriptor, realPath: realPath, root: root, status: status))
+		else { return .failure(.init(.unsupportedFileType, realPath: descriptorPath)) }
+		var realPath: String = descriptorPath
+		// 目錄只有一個名稱，fd 的真實路徑就是它；一般檔可能有好幾個。
+		if kind == .file {
+			guard let entryPath: String = Self.entryPath(of: requested, matching: status) else {
+				return .failure(.init(.ioError, realPath: descriptorPath))
+			}
+			switch check(entryPath) {
+			case let .success(matched):
+				root = matched
+			case let .failure(reason):
+				return .failure(.init(reason, realPath: entryPath))
+			}
+			realPath = entryPath
+		}
+		return .success(
+			.init(
+				descriptor: descriptor,
+				realPath: realPath,
+				descriptorPath: descriptorPath,
+				root: root,
+				status: status
+			)
+		)
 	}
 }
