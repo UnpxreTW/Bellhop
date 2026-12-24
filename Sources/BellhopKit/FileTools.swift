@@ -31,7 +31,7 @@ internal enum FileTools {
 	/// 允許時的回傳內容。
 	internal struct Grant {
 
-		/// fd 的真實路徑（寫進稽核紀錄）。
+		/// 請求路徑自己的實際名稱（寫進稽核紀錄）。
 		internal let realPath: String
 
 		/// 回給 client 的 JSON 文字。
