@@ -53,7 +53,7 @@ extension FileTools {
 
 	/// 執行一次已判定、已記錄的刪除。
 	///
-	/// 動手之前以目錄 fd 的真實路徑再判一次，並確認目標仍是一般檔。真刪以目錄 fd 為起點 `unlinkat`。
+	/// 動手之前以目錄 fd 的真實路徑與目標的實際檔名再判一次，並確認目標仍是一般檔。真刪以目錄 fd 為起點 `unlinkat`。
 	/// 移到垃圾桶失敗（例如該磁碟卷沒有垃圾桶）時回 ``FileAccessReason/ioError``，**不**改成真刪。
 	///
 	/// - Important: 系統的垃圾桶介面只收路徑，最後一次判定與實際移動之間仍有極短的空窗；移動之後會確認
@@ -71,23 +71,36 @@ extension FileTools {
 		trash: (URL) throws -> Void
 	) -> Result<Void, FileAccessReason> {
 		guard let directoryPath: String = FileAccessPath.path(ofDescriptor: plan.directory) else { return .failure(.ioError) }
-		let target: String = FileAccessPath.lexicallyNormalized(directoryPath + "/" + plan.name)
-		if case let .failure(reason) = checker.permits(.delete, at: target) { return .failure(reason) }
-		var original: stat = .init()
-		guard fstatat(plan.directory, plan.name, &original, AT_SYMLINK_NOFOLLOW) == 0 else { return .failure(.ioError) }
+		let judged: Result<FileAccessDirectoryEntry, FileAccessDenial> = checker.judgeEntry(
+			plan.name,
+			in: plan.directory,
+			at: directoryPath,
+			permitting: [.delete],
+			alsoBy: checker.refreshed()
+		)
+		let name: String
+		let original: stat
+		switch judged {
+		case let .success(.found(found, status)):
+			(name, original) = (found, status)
+		case .success:
+			return .failure(.ioError)
+		case let .failure(denial):
+			return .failure(denial.reason)
+		}
 		guard FileAccessItemKind(mode: original.st_mode) == .file else { return .failure(.unsupportedFileType) }
 		if permanent {
-			return unlinkat(plan.directory, plan.name, 0) == 0 ? .success(()) : .failure(.ioError)
+			return unlinkat(plan.directory, name, 0) == 0 ? .success(()) : .failure(.ioError)
 		}
+		let target: String = FileAccessPath.lexicallyNormalized(directoryPath + "/" + name)
 		do {
 			try trash(URL(fileURLWithPath: target, isDirectory: false))
 		} catch {
 			return .failure(.ioError)
 		}
 		var remaining: stat = .init()
-		let stillThere: Bool = fstatat(plan.directory, plan.name, &remaining, AT_SYMLINK_NOFOLLOW) == 0
-			&& remaining.st_dev == original.st_dev
-			&& remaining.st_ino == original.st_ino
+		let stillThere: Bool = fstatat(plan.directory, name, &remaining, AT_SYMLINK_NOFOLLOW) == 0
+			&& FileAccessDirectoryEntry.isSameItem(remaining, original)
 		return stillThere ? .failure(.ioError) : .success(())
 	}
 }

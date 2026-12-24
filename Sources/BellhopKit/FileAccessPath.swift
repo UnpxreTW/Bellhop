@@ -13,9 +13,9 @@ import Foundation
 
 /// 檔案存取政策用的路徑運算：`~` 展開、字面正規化、以路徑段為單位的前綴比對。
 ///
-/// 字面運算一律不碰檔案系統；碰檔案系統的只有 ``resolved(_:)``、``descriptorResolved(_:)``
-/// 與 ``path(ofDescriptor:)``——前兩者只用在載入政策時解析 root、`denies` 與家目錄，請求路徑的真實路徑
-/// 則由開啟後的 fd 取得。
+/// 字面運算一律不碰檔案系統；碰檔案系統的只有 ``resolved(_:)``、``descriptorResolved(_:)``、
+/// ``canonical(_:)`` 與 ``path(ofDescriptor:)``——前三者只用在解析政策的 root、`denies` 與家目錄，
+/// 請求路徑的真實路徑則由開啟後的 fd 取得。
 internal enum FileAccessPath {
 
 	// MARK: Internal
@@ -58,7 +58,7 @@ internal enum FileAccessPath {
 	/// `path` 是否等於 `ancestor` 或位於其下，以路徑段為單位比對。
 	///
 	/// `/a/Documents2` 不在 `/a/Documents` 之下；`/` 是所有絕對路徑的祖先。兩側都先做
-	/// Unicode NFC 正規化，`caseInsensitive` 為 `true` 時再轉小寫。
+	/// Unicode NFC 正規化，`caseInsensitive` 為 `true` 時另做大小寫折疊。
 	///
 	/// - Parameters:
 	///   - path: 待判斷的路徑（已字面正規化）。
@@ -79,10 +79,16 @@ internal enum FileAccessPath {
 		lhs.utf8.elementsEqual(rhs.utf8)
 	}
 
-	/// 比對用的字串形：Unicode NFC，`caseInsensitive` 時再轉小寫。
+	/// 比對用的字串形：Unicode NFC，`caseInsensitive` 時另做大小寫折疊。
+	///
+	/// 折疊以小寫 → 大寫 → 小寫做成，`ß` 與 `ss` 這類一對多的字元也視為相同。
 	internal static func comparable(_ string: String, caseInsensitive: Bool) -> String {
-		let normalized: String = string.precomposedStringWithCanonicalMapping
-		return caseInsensitive ? normalized.lowercased() : normalized
+		guard caseInsensitive else { return string.precomposedStringWithCanonicalMapping }
+		return string.precomposedStringWithCanonicalMapping
+			.lowercased()
+			.uppercased()
+			.lowercased()
+			.precomposedStringWithCanonicalMapping
 	}
 
 	/// 路徑段（不含空段），以 UTF-8 位元組 `/` 切分。
@@ -123,6 +129,23 @@ internal enum FileAccessPath {
 		}
 	}
 
+	/// 一條路徑的 `F_GETPATH` 形，最末段盡可能取檔案系統上的實際名稱；連 `/` 都開不了時回 nil。
+	///
+	/// 目錄直接取；不是目錄的項目取父目錄的，再接上目錄清單裡的檔名（``FileAccessDirectoryEntry``，與寫入判定
+	/// 目標時同一個來源），那裡取不到時接 `realpath(3)` 給的檔名。路徑不存在時同 ``descriptorResolved(_:)``。
+	internal static func canonical(_ path: String) -> String? {
+		guard let real: String = resolved(path) else { return descriptorResolved(path) }
+		var status: stat = .init()
+		guard
+			lstat(real, &status) == 0,
+			FileAccessItemKind(mode: status.st_mode) != .directory
+		else { return descriptorResolved(real) }
+		var parents: [String] = components(of: real)
+		guard let name: String = parents.popLast() else { return descriptorResolved(real) }
+		let parent: String = "/" + parents.joined(separator: "/")
+		return descriptorResolved(parent).map { lexicallyNormalized($0 + "/" + (listedName(name, in: parent) ?? name)) }
+	}
+
 	/// 取 fd 的真實路徑（`F_GETPATH`）；失敗回 nil。
 	internal static func path(ofDescriptor descriptor: Int32) -> String? {
 		var buffer: [CChar] = .init(repeating: 0, count: Int(MAXPATHLEN))
@@ -134,9 +157,11 @@ internal enum FileAccessPath {
 	}
 
 	/// 一條已正規化路徑的各種形：字面形、`realpath(3)` 形、`F_GETPATH` 形（存在且不同者才加入）。
+	///
+	/// `F_GETPATH` 形見 ``canonical(_:)``。
 	internal static func forms(of path: String) -> [String] {
 		var result: [String] = [path]
-		for candidate in [resolved(path), descriptorResolved(path)] {
+		for candidate in [resolved(path), canonical(path)] {
 			guard
 				let candidate,
 				!result.contains(where: { sameBytes($0, candidate) })
@@ -144,5 +169,16 @@ internal enum FileAccessPath {
 			result.append(candidate)
 		}
 		return result
+	}
+
+	// MARK: Private
+
+	/// 目錄清單裡某個檔名的實際寫法；列不出來、找不到或判不出時為 nil。
+	private static func listedName(_ name: String, in parent: String) -> String? {
+		let descriptor: Int32 = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+		guard descriptor >= 0 else { return nil }
+		defer { close(descriptor) }
+		guard case let .found(actual, _) = FileAccessDirectoryEntry.lookup(name, in: descriptor) else { return nil }
+		return actual
 	}
 }

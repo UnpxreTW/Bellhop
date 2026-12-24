@@ -24,7 +24,8 @@ import Foundation
 /// 家目錄本身或家目錄的祖先（家目錄同樣取這三形比對）。不合條件的 root 直接略過、不報錯。
 ///
 /// 大小寫的處理刻意不對稱：內建硬拒與 `denies` 不分大小寫（拒的一側放寬），root 前綴
-/// 分大小寫（允許的一側收緊）。兩側皆先做 Unicode NFC 正規化。
+/// 分大小寫（允許的一側收緊）。兩側皆先做 Unicode NFC 正規化。對已存在的項目，比對用的是檔案系統上的
+/// 實際名稱：讀取取自 fd 的真實路徑，寫入的檔名見 ``judgeEntry(_:in:at:permitting:alsoBy:)``。
 internal struct FileAccessChecker: Sendable {
 
 	// MARK: Lifecycle
@@ -37,6 +38,7 @@ internal struct FileAccessChecker: Sendable {
 	internal init(policy: FileAccessPolicy, homeDirectory: String) {
 		let home: String = FileAccessPath.lexicallyNormalized(homeDirectory)
 		let homeForms: [String] = FileAccessPath.forms(of: home)
+		self.policy = policy
 		self.enabled = policy.enabled
 		self.wellFormed = policy.hasValidPaths
 		self.permanentDelete = policy.permanentDelete
@@ -71,6 +73,14 @@ internal struct FileAccessChecker: Sendable {
 
 	/// `denies` 展開後的字面形，以及存在時的 `realpath(3)` 形與 `F_GETPATH` 形。
 	internal let denyPrefixes: [String]
+
+	/// 以同一份政策重新解析 root 與 `denies` 此刻的真實路徑。
+	///
+	/// 供寫入、刪除、搬移在動手之前重判。要在建立缺的目錄之前取：不存在的 root 不參與判定，不因本次呼叫
+	/// 建出它的位置就變成有效。
+	internal func refreshed() -> Self {
+		.init(policy: policy, homeDirectory: homeDirectory)
+	}
 
 	/// 字面階段：輸入檢查、字面正規化、內建硬拒、`denies`、root。
 	///
@@ -114,6 +124,9 @@ internal struct FileAccessChecker: Sendable {
 
 	// MARK: Private
 
+	/// 建立時的政策，供 ``refreshed()`` 重新解析。
+	private let policy: FileAccessPolicy
+
 	/// 展開並驗證一個 root；無效回 nil。
 	private static func resolveRoot(
 		_ root: FileAccessPolicyRoot,
@@ -124,7 +137,7 @@ internal struct FileAccessChecker: Sendable {
 		let literal: String = FileAccessPath.lexicallyNormalized(expanded)
 		// 存在與否以 realpath(3) 判（只需搜尋權）；F_GETPATH 形對不存在的路徑也會接出結果，不能拿來判存在。
 		guard let resolved: String = FileAccessPath.resolved(literal) else { return nil }
-		let real: String = FileAccessPath.descriptorResolved(literal) ?? resolved
+		let real: String = FileAccessPath.canonical(literal) ?? resolved
 		let paths: [String] = FileAccessPath.forms(of: literal)
 		// root 等於家目錄或為其祖先（含 `/`）即無效：任一形的家目錄落在任一形的 root 之下就算。
 		let coversHome: Bool = paths.contains { candidate in

@@ -22,7 +22,7 @@ extension FileAccessChecker {
 	///
 	/// 步驟：字面階段（``checkLiteral(_:permitting:)``）→ 開啟父目錄；`create` 時父目錄不存在
 	/// 就往上找到存在的那一層，其下缺的目錄記為待建 → 取該目錄 fd 的真實路徑，對每一層待建目錄判
-	/// `create`、對目標判該操作（``permits(_:at:)``）→ 檢查目標現況：`create` 要求目標不存在；
+	/// `create`、對目標判該操作（``judgeEntry(_:in:at:permitting:alsoBy:)``）→ 檢查目標現況：`create` 要求目標不存在；
 	/// `overwrite`、`append`、`delete` 要求目標是一般檔（不是 symlink），`append` 另要求連結數為 1。
 	///
 	/// - Parameters:
@@ -67,7 +67,55 @@ extension FileAccessChecker {
 		return result
 	}
 
+	/// 判定目錄下的一個檔名：請求的檔名與目錄裡的實際檔名都要准許這些操作。
+	///
+	/// 規劃時與動手之前共用。目標還不存在時只有請求的檔名可判。
+	///
+	/// - Parameters:
+	///   - name: 請求的檔名。
+	///   - directory: 所在目錄的 fd。
+	///   - directoryPath: 該 fd 的真實路徑。
+	///   - operations: 每一個都要准許的操作。
+	///   - refreshed: 動手之前重新解析的判定器（``refreshed()``）；有給時兩份都要准。
+	/// - Returns: 通過時為查到的項目；判不出實際檔名時為 ``FileAccessReason/ioError``、不帶真實路徑。
+	internal func judgeEntry(
+		_ name: String,
+		in directory: Int32,
+		at directoryPath: String,
+		permitting operations: [FileAccessWriteOperation],
+		alsoBy refreshed: FileAccessChecker? = nil
+	) -> Result<FileAccessDirectoryEntry, FileAccessDenial> {
+		func denial(for name: String) -> FileAccessDenial? {
+			refusal(of: operations, for: name, at: directoryPath)
+				?? refreshed?.refusal(of: operations, for: name, at: directoryPath)
+		}
+		if let denied: FileAccessDenial = denial(for: name) { return .failure(denied) }
+		let entry: FileAccessDirectoryEntry = .lookup(name, in: directory)
+		switch entry {
+		case .absent:
+			return .success(entry)
+		case let .found(actual, _):
+			if let denied: FileAccessDenial = denial(for: actual) { return .failure(denied) }
+			return .success(entry)
+		case .undetermined:
+			return .failure(.init(.ioError))
+		}
+	}
+
 	// MARK: Private
+
+	/// 目錄下的一個檔名不准其中任一個操作時的拒絕；全部准許時為 nil。
+	private func refusal(
+		of operations: [FileAccessWriteOperation],
+		for name: String,
+		at directoryPath: String
+	) -> FileAccessDenial? {
+		let target: String = FileAccessPath.lexicallyNormalized(directoryPath + "/" + name)
+		for operation in operations {
+			if case let .failure(reason) = permits(operation, at: target) { return .init(reason, realPath: target) }
+		}
+		return nil
+	}
 
 	/// 開啟後的檢查：真實路徑重判、目標現況。失敗時 fd 由呼叫端關閉。
 	private func inspectWrite(
@@ -84,39 +132,44 @@ extension FileAccessChecker {
 			prefix = FileAccessPath.lexicallyNormalized(prefix + "/" + component)
 			if case let .failure(reason) = permits(.create, at: prefix) { return .failure(.init(reason, realPath: prefix)) }
 		}
-		let target: String = FileAccessPath.lexicallyNormalized(prefix + "/" + name)
-		if case let .failure(reason) = permits(operation, at: target) { return .failure(.init(reason, realPath: target)) }
-		// 有待建目錄時目標必然不存在（只有新建會走到這裡），不必再查。
-		let problem: FileAccessReason? = missing.isEmpty
-			? Self.targetProblem(in: directory, named: name, for: operation)
-			: nil
-		if let problem { return .failure(.init(problem, realPath: target)) }
+		var actualName: String = name
+		if missing.isEmpty {
+			switch judgeEntry(name, in: directory, at: directoryPath, permitting: [operation]) {
+			case let .success(entry):
+				if case let .found(found, _) = entry { actualName = found }
+				if let problem: FileAccessReason = Self.targetProblem(entry, for: operation) {
+					let target: String = FileAccessPath.lexicallyNormalized(directoryPath + "/" + actualName)
+					return .failure(.init(problem, realPath: target))
+				}
+			case let .failure(denial):
+				return .failure(denial)
+			}
+		} else if let denial: FileAccessDenial = refusal(of: [operation], for: name, at: prefix) {
+			// 有待建目錄時目標必然不存在（只有新建會走到這裡），不必查目標現況。
+			return .failure(denial)
+		}
 		return .success(
 			.init(
 				directory: directory,
 				directoryPath: directoryPath,
 				missingDirectories: missing,
-				name: name,
+				name: actualName,
 				operation: operation
 			)
 		)
 	}
 
-	/// 以 `fstatat(2)`（不追蹤 symlink）檢查目標現況是否符合該操作的前提。
+	/// 檢查目標現況（不追蹤 symlink）是否符合該操作的前提。
 	///
 	/// - Returns: 符合時為 nil；不符時為原因碼——`create` 撞到既有項目、其他操作的目標
 	///   不存在為 ``FileAccessReason/ioError``，目標不是一般檔或附加的目標連結數大於 1 為
 	///   ``FileAccessReason/unsupportedFileType``。
 	private static func targetProblem(
-		in directory: Int32,
-		named name: String,
+		_ entry: FileAccessDirectoryEntry,
 		for operation: FileAccessWriteOperation
 	) -> FileAccessReason? {
-		var status: stat = .init()
-		let exists: Bool = fstatat(directory, name, &status, AT_SYMLINK_NOFOLLOW) == 0
-		guard exists || errno == ENOENT else { return .ioError }
-		guard operation != .create else { return exists ? .ioError : nil }
-		guard exists else { return .ioError }
+		guard case let .found(_, status) = entry else { return operation == .create ? nil : .ioError }
+		guard operation != .create else { return .ioError }
 		guard FileAccessItemKind(mode: status.st_mode) == .file else { return .unsupportedFileType }
 		// 附加直接寫進既有的 inode：連結數大於 1 時，同一個 inode 可能另有一條在 root 之外的路徑。
 		// 覆寫是換掉目錄項目、不寫既有 inode，所以不受此限。

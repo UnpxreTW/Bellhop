@@ -32,7 +32,7 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 
 ## 內建硬拒清單
 
-政策檔蓋不掉；比對不分大小寫、先做 Unicode NFC 正規化。
+政策檔蓋不掉；比對不分大小寫（以大小寫折疊比對，例如 `ſ` 等同 `s`）、先做 Unicode NFC 正規化。`denies` 的比對方式相同。
 
 - 任一路徑段為 `.ssh`、`.gnupg`、`.aws`、`.azure`、`.kube`
 - 家目錄下的 `.docker/config.json`、`.config/gh`、`.config/gcloud`、`.netrc`、`.npmrc`、`.pypirc`、`.git-credentials`、`.claude.json`、`Library/Keychains`、`Library/Application Support/com.apple.TCC`、`Library/Application Support/Bellhop`（含其下所有內容）
@@ -42,9 +42,19 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 
 1. 政策不合法 → `policyUnavailable`；`enabled` 為 `false` → `disabled`。
 2. 輸入檢查：空字串、含 NUL、相對路徑 → `invalidPath`。
-3. 字面階段（不碰檔案系統）：消去 `.`、`..`、重複斜線 → 內建硬拒（`credentialStore`）→ `denies`（`userDenied`）→ 必須落在有效 root 之下（`outsideRoots`）。前綴以路徑段為單位比對。
+3. 字面階段（不碰檔案系統）：消去 `.`、`..`、重複斜線 → 內建硬拒（`credentialStore`）→ `denies`（`userDenied`）→ 必須落在有效 root 之下（`outsideRoots`）。前綴以路徑段為單位比對；root 的比對分大小寫、先做 Unicode NFC 正規化。
 4. 開啟階段：以 `O_RDONLY | O_CLOEXEC | O_NONBLOCK` 開啟，用 `F_GETPATH` 取 fd 的真實路徑，對真實路徑重做步驟 3 的三項檢查，再以 `fstat` 判型別（`unsupportedFileType`）。之後只對這個 fd 讀取。
 5. 工具層：列目錄要求 root 可列（`notListable`）；讀取的檔連結數大於 1 時，要求所在的每一個 root 都准（`unsupportedFileType`，見〈硬連結〉）；讀取上限 10 MiB（`tooLarge`）、內容須為 UTF-8（`notText`）；系統呼叫失敗 → `ioError`。
+
+### 實際檔名
+
+檔案系統可能把不同寫法視為同名：不分大小寫的磁碟卷上 `notes.md` 與 `NOTES.md` 是同一個檔，Unicode 組合形與分解形也是。項目已存在時，政策比對的是它在檔案系統上的實際名稱，不只是請求的寫法：
+
+- 讀取以步驟 4 的真實路徑比對。
+- 寫入、刪除、搬移以父目錄的真實路徑接上檔名：先以請求的檔名判一次，再到目錄裡找出該項目的實際檔名判一次，兩次都要准。目標還不存在時只有請求的檔名可判。
+- 判不出實際檔名 → `ioError`：列不出目錄、在目錄裡找不到該項目，或同時有好幾個名稱符合。
+
+分大小寫的磁碟卷上，只差大小寫的兩個名稱是兩個檔，各照自己的 root 判。
 
 ## 硬連結
 
@@ -72,15 +82,15 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 `file_write` 參數為 `path`、`operation`（`create`、`overwrite`、`append` 之一）、`content`（UTF-8 文字，單次最多 10 MiB，超過 → `tooLarge`；附加不限檔案總大小）。`operation` 不是這三種、或缺 `content` 時直接回錯，不寫稽核紀錄。
 
 1. 字面階段照〈寫入授權〉判定。
-2. 開啟父目錄，以它的真實路徑（`F_GETPATH`）接上檔名，再判一次。`create` 時父目錄不存在，就往上找到存在的那一層，其下缺的每一層目錄都要准 `create` 才會在執行時建立（權限 0755）；`overwrite` 與 `append` 的父目錄不存在 → `ioError`。
+2. 開啟父目錄，以它的真實路徑（`F_GETPATH`）接上檔名，再判一次；目標已存在時另以實際檔名判（見〈實際檔名〉）。`create` 時父目錄不存在，就往上找到存在的那一層，其下缺的每一層目錄都要准 `create` 才會在執行時建立（權限 0755）；`overwrite` 與 `append` 的父目錄不存在 → `ioError`。
 3. 目標現況（不追蹤 symlink）：`create` 的目標已存在（含 symlink）→ `ioError`；`overwrite`、`append` 的目標不存在 → `ioError`，不是一般檔（目錄、symlink 等）→ `unsupportedFileType`；`append` 的目標連結數大於 1 → `unsupportedFileType`（附加會寫進同一個 inode，它可能另有一條在 root 之外的路徑）。
 4. 寫允許紀錄；寫不進去 → `ioError`，檔案系統不動。
 5. 執行，只以父目錄的 fd 為起點：
    - 建立缺的目錄時，每一層以 `O_NOFOLLOW` 開啟並確認真實路徑。
-   - `create`、`overwrite` 換上之前，再以目錄 fd 的真實路徑判一次（判定之後目錄被搬到 root 之外時拒絕）。
+   - 換上或附加之前，再以目錄 fd 的真實路徑與目標此刻的實際檔名判一次；root 與 `denies` 也重新解析一次，新舊兩份都要准。`file_delete` 與 `file_move` 的重判相同。重新解析在建立缺的目錄之前做，原本不存在的 root 不因本次呼叫建出它的位置就變成有效。
    - `create`：內容寫進同目錄的暫存檔，以 `renameatx_np` 的 `RENAME_EXCL` 換上，目標在判定之後才出現也不會被蓋掉。
-   - `overwrite`：內容寫進同目錄的暫存檔（沿用既有檔的 rwx 權限位元，不沿用 setuid、setgid、sticky），以 `RENAME_SWAP` 換上，目標在判定之後消失也不會變成新建；換下的不是一般檔時換回去並回 `unsupportedFileType`（換回失敗則兩個名字都不動、回 `ioError`）；換上之後刪不掉舊檔，仍算覆寫成功，舊內容留在暫存檔名下。
-   - `append`：以 `O_APPEND | O_NOFOLLOW` 開啟，再確認一次是連結數為 1 的一般檔、且真實路徑准 `append`，才寫。
+   - `overwrite`：內容寫進同目錄的暫存檔（沿用既有檔的 rwx 權限位元，不沿用 setuid、setgid、sticky），以 `RENAME_SWAP` 換上，目標在判定之後消失也不會變成新建；換下的不是剛才重判的那個一般檔時換回去並回 `unsupportedFileType`（換回失敗則兩個名字都不動、回 `ioError`）；換上之後刪不掉舊檔，仍算覆寫成功，舊內容留在暫存檔名下。
+   - `append`：以 `O_APPEND | O_NOFOLLOW` 開啟，再確認一次是剛才重判的那個檔、連結數為 1 的一般檔、且真實路徑准 `append`，才寫。
 
 步驟 5 失敗時暫存檔會刪除，但已建立的目錄不回收。附加在寫到一半失敗時，已寫進的部分不回收。
 
@@ -92,7 +102,7 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 2. 目標現況（不追蹤 symlink）：不存在 → `ioError`；不是一般檔 → `unsupportedFileType`。連結數不限：刪除只移除這一個名字。
 3. `permanent` 為 `true` 而政策的 `permanentDelete` 不是 `true` → `permanentDeleteDisabled`，檔案不動、也不會改成移到垃圾桶。
 4. 寫允許紀錄；寫不進去 → `ioError`，檔案系統不動。
-5. 執行之前，以父目錄 fd 的真實路徑再判一次，並確認目標仍是一般檔。
+5. 執行之前，以父目錄 fd 的真實路徑與目標此刻的實際檔名再判一次，並確認目標仍是一般檔。
    - 預設：移到系統垃圾桶。失敗（例如該磁碟卷沒有垃圾桶）→ `ioError`，不會改成真刪。系統的垃圾桶介面只收路徑，最後一次判定與實際移動之間仍有極短的空窗；移動之後確認原本的檔案已不在原處，仍在 → `ioError`。
    - `permanent`：以父目錄 fd 為起點 `unlinkat`。
 
@@ -104,10 +114,10 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 2. 目的端照〈寫入工具（`file_write`）〉步驟 1–2 判定 `create` 與 `move`，缺的父目錄同 `create` 處理。已有同名項目時另需 `overwrite`（沒列 → `notWritable`），且該項目必須是一般檔（目錄、symlink 等 → `unsupportedFileType`）。
 3. 兩端不在同一個磁碟卷 → `ioError`，不會改成複製再刪除。目的地就是來源檔本身（含經 symlink 目錄繞回原處，以及在不分大小寫的磁碟卷上只改大小寫）時不會搬移：沒列 `overwrite` → `notWritable`，有列 → `ioError`。
 4. 寫允許紀錄；寫不進去 → `ioError`，檔案系統不動。
-5. 執行之前，以兩端目錄 fd 的真實路徑各再判一次；建立缺的目錄同 `file_write`。
+5. 執行之前，以兩端目錄 fd 的真實路徑與此刻的實際檔名各再判一次；建立缺的目錄同 `file_write`。
    - 目的地沒有同名項目：以 `renameatx_np` 的 `RENAME_EXCL` 搬移，判定之後才出現的同名項目不會被蓋掉。
    - 取代既有檔：以 `RENAME_SWAP` 對調兩個檔名，確認兩邊都是預期的一般檔之後，刪掉換到來源檔名下的舊檔（不進垃圾桶，與 `overwrite` 相同）。舊檔有極短的時間出現在來源的檔名下，別的程式若剛好在確認與刪除之間以同名檔取代它，被刪掉的會是那個新檔。
-   - 搬到的不是判定時的那個檔、它在判定之後多了硬連結、或被取代的不是一般檔時，搬回去並回 `unsupportedFileType`。舊檔刪不掉時也對調回去，回 `ioError`；搬回去本身失敗同樣回 `ioError`。
+   - 搬到的不是判定時的那個檔、它在判定之後多了硬連結、或被取代的不是剛才重判的那個一般檔時，搬回去並回 `unsupportedFileType`。舊檔刪不掉時也對調回去，回 `ioError`；搬回去本身失敗同樣回 `ioError`。
 
 步驟 5 失敗時已建立的目錄不回收。錯誤訊息裡的路徑是判定時被拒的那一端；執行階段才失敗時一律是來源路徑。
 

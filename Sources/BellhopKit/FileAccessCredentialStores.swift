@@ -100,12 +100,12 @@ internal enum FileAccessCredentialStores {
 
 	// MARK: Private
 
-	/// ``segmentNames`` 的比對形（NFC＋小寫）。
+	/// ``segmentNames`` 的比對形（NFC＋大小寫折疊）。
 	private static let foldedSegmentNames: [String] = segmentNames.map {
 		FileAccessPath.comparable($0, caseInsensitive: true)
 	}
 
-	/// ``fileNamePatterns`` 的比對形（NFC＋小寫）。
+	/// ``fileNamePatterns`` 的比對形（NFC＋大小寫折疊）。
 	private static let foldedFileNamePatterns: [String] = fileNamePatterns.map {
 		FileAccessPath.comparable($0, caseInsensitive: true)
 	}

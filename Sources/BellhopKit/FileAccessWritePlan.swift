@@ -25,7 +25,7 @@ internal final class FileAccessWritePlan {
 	///   - directory: 已存在的最深一層目錄的 fd。
 	///   - directoryPath: 該 fd 的真實路徑（`F_GETPATH`）。
 	///   - missingDirectories: 該目錄之下還不存在、執行時要依序建立的目錄名。
-	///   - name: 目標的檔名。
+	///   - name: 目標的檔名；目標已存在時是它在目錄裡的實際名稱。
 	///   - operation: 寫入操作（`create`、`overwrite`、`append`、`delete` 之一）。
 	internal init(
 		directory: Int32,
@@ -59,7 +59,7 @@ internal final class FileAccessWritePlan {
 	/// 執行時要在 ``directory`` 之下依序建立的目錄名；只有 `create` 會非空。
 	internal let missingDirectories: [String]
 
-	/// 目標的檔名。
+	/// 目標的檔名；目標已存在時是它在目錄裡的實際名稱。
 	internal let name: String
 
 	/// 寫入操作。

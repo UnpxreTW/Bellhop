@@ -69,7 +69,7 @@ extension FileTools {
 
 	/// 執行一次已判定、已記錄的搬移。
 	///
-	/// 動手之前以兩端目錄 fd 的真實路徑各再判一次。目的地沒有同名項目時以 `renameatx_np` 的 `RENAME_EXCL`
+	/// 動手之前以兩端目錄 fd 的真實路徑與實際檔名各再判一次。目的地沒有同名項目時以 `renameatx_np` 的 `RENAME_EXCL`
 	/// 搬過去，判定之後才出現的同名項目不會被蓋掉；要取代既有檔時以 `RENAME_SWAP` 對調，確認後才刪掉
 	/// 換到來源檔名下的舊檔。搬完發現搬到的不是判定時的那個檔，就搬回去。
 	///
@@ -85,45 +85,32 @@ extension FileTools {
 		checker: FileAccessChecker
 	) -> Result<Void, FileAccessReason> {
 		let source: FileAccessWritePlan = plan.source
-		let sourceProblem: FileAccessReason? = currentProblem(
-			at: source.directory,
-			name: source.name,
-			requiring: [.delete, .move],
-			checker: checker
+		let refreshed: FileAccessChecker = checker.refreshed()
+		let judgedSource: Result<FileAccessDirectoryEntry, FileAccessReason> = currentEntry(
+			source.name,
+			in: source.directory,
+			permitting: [.delete, .move],
+			checkers: (checker, refreshed)
 		)
-		if let sourceProblem { return .failure(sourceProblem) }
+		if case let .failure(reason) = judgedSource { return .failure(reason) }
 		guard let directory: Int32 = makeMissingDirectories(of: plan.destination) else { return .failure(.ioError) }
 		defer {
 			if directory != plan.destination.directory { close(directory) }
 		}
-		let destinationProblem: FileAccessReason? = currentProblem(
-			at: directory,
-			name: plan.destination.name,
-			requiring: [.create, .move, plan.destination.operation],
-			checker: checker
+		return currentEntry(
+			plan.destination.name,
+			in: directory,
+			permitting: [.create, .move, plan.destination.operation],
+			checkers: (checker, refreshed)
 		)
-		if let destinationProblem { return .failure(destinationProblem) }
-		return plan.destination.operation == .overwrite
-			? moveReplacing(plan, into: directory)
-			: moveExclusively(plan, into: directory)
+		.flatMap { entry -> Result<Void, FileAccessReason> in
+			guard plan.destination.operation == .overwrite else { return moveExclusively(plan, into: directory) }
+			guard case let .found(_, status) = entry else { return .failure(.ioError) }
+			return moveReplacing(plan, into: directory, replacing: status)
+		}
 	}
 
 	// MARK: Private
-
-	/// 以目錄 fd 此刻的真實路徑重判一個檔名；全部准許時為 nil。
-	private static func currentProblem(
-		at directory: Int32,
-		name: String,
-		requiring operations: [FileAccessWriteOperation],
-		checker: FileAccessChecker
-	) -> FileAccessReason? {
-		guard let directoryPath: String = FileAccessPath.path(ofDescriptor: directory) else { return .ioError }
-		let target: String = FileAccessPath.lexicallyNormalized(directoryPath + "/" + name)
-		for operation in operations {
-			if case let .failure(reason) = checker.permits(operation, at: target) { return reason }
-		}
-		return nil
-	}
 
 	/// 目的地沒有同名項目的搬移；搬到的不是原本的檔時搬回去並回 ``FileAccessReason/unsupportedFileType``。
 	private static func moveExclusively(
@@ -139,13 +126,14 @@ extension FileTools {
 		return .failure(restored ? .unsupportedFileType : .ioError)
 	}
 
-	/// 取代既有檔的搬移：對調兩個檔名，確認兩邊都是預期的一般檔之後刪掉舊檔。
+	/// 取代既有檔的搬移：對調兩個檔名，確認兩邊都是預期的一般檔（舊檔是剛才重判的 `existing`）之後刪掉舊檔。
 	///
 	/// 任一邊不符就對調回去並回 ``FileAccessReason/unsupportedFileType``；舊檔刪不掉也對調回去，
 	/// 回 ``FileAccessReason/ioError``。
 	private static func moveReplacing(
 		_ plan: FileAccessMovePlan,
-		into directory: Int32
+		into directory: Int32,
+		replacing existing: stat
 	) -> Result<Void, FileAccessReason> {
 		let source: FileAccessWritePlan = plan.source
 		let name: String = plan.destination.name
@@ -153,12 +141,16 @@ extension FileTools {
 		guard renameatx_np(source.directory, source.name, directory, name, swapping) == 0 else { return .failure(.ioError) }
 		let arrived: Bool = itemStatus(name, in: directory).map(plan.isOriginal) == true
 		// 兩個檔名若在判定之後變成同一個檔，對調等於沒動，刪掉來源檔名就會丟掉唯一的內容。
-		let replacedIsAnotherFile: Bool = itemStatus(source.name, in: source.directory)
-			.map { FileAccessItemKind(mode: $0.st_mode) == .file && !plan.isOriginal($0) } == true
-		let removed: Bool = arrived && replacedIsAnotherFile && unlinkat(source.directory, source.name, 0) == 0
+		let replaced: stat? = itemStatus(source.name, in: source.directory)
+		let replacedIsExisting: Bool = replaced.map { status -> Bool in
+			FileAccessItemKind(mode: status.st_mode) == .file
+				&& FileAccessDirectoryEntry.isSameItem(status, existing)
+				&& !plan.isOriginal(status)
+		} == true
+		let removed: Bool = arrived && replacedIsExisting && unlinkat(source.directory, source.name, 0) == 0
 		guard !removed else { return .success(()) }
 		let restored: Bool = renameatx_np(source.directory, source.name, directory, name, swapping) == 0
-		return .failure(restored && !(arrived && replacedIsAnotherFile) ? .unsupportedFileType : .ioError)
+		return .failure(restored && !(arrived && replacedIsExisting) ? .unsupportedFileType : .ioError)
 	}
 
 	/// 目錄下某個名字的 `stat`（不追蹤 symlink）；取不到為 nil。
