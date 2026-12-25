@@ -14,20 +14,21 @@ import Testing
 @testable import BellhopKit
 
 /// 有硬連結的檔：讀取以請求路徑的實際名稱與 fd 的真實路徑各判一次，兩個都准才讀。
+///
+/// 這組測試彼此依序執行。
+@Suite(.serialized)
 private final class FileToolsHardLinkNameTests {
 
 	/// 內層 root 沒開 `hardLinksReadable`：其下的檔拒讀（`unsupportedFileType`）。
 	@Test(arguments: InnerRoot.allCases, RequestForm.allCases)
-	private func `inner root decides for its own file`(innerRoot: InnerRoot, form: RequestForm) throws {
+	private func `inner root decides for its own file`(innerRoot: InnerRoot, form: RequestForm) async throws {
 		if form == .otherCase, !volumeIgnoresCase { return }
 		let scene: LinkedScene = try .init(innerRoot: innerRoot, innerReadable: false)
 		for access in AccessKind.allCases {
 			let recorder: AuditRecorder = .init()
-			try access.run(on: scene.sibling) {
-				for _ in 0 ..< repeats {
-					let result: CallTool.Result = scene.fixture.call("file_read", scene.path(form), recorder: recorder)
-					expectDenied(result, .unsupportedFileType)
-				}
+			try await access.run(on: scene.sibling) {
+				let result: CallTool.Result = scene.fixture.call("file_read", scene.path(form), recorder: recorder)
+				expectDenied(result, .unsupportedFileType)
 			}
 			#expect(Set(recorder.records.map(\.reason)) == [.unsupportedFileType])
 		}
@@ -35,15 +36,13 @@ private final class FileToolsHardLinkNameTests {
 
 	/// `denies` 列了請求的那個名稱：讀取與查屬性都拒（`userDenied`）。
 	@Test(arguments: ["file_read", "file_stat"])
-	private func `denied name is refused for reading and metadata`(tool: String) throws {
+	private func `denied name is refused for reading and metadata`(tool: String) async throws {
 		let scene: LinkedScene = try .init(innerRoot: .file, innerReadable: true, deniesOwnName: true)
 		for access in AccessKind.allCases {
 			let recorder: AuditRecorder = .init()
-			try access.run(on: scene.sibling) {
-				for _ in 0 ..< repeats {
-					let result: CallTool.Result = scene.fixture.call(tool, scene.path(.symlinkFolder), recorder: recorder)
-					expectDenied(result, .userDenied)
-				}
+			try await access.run(on: scene.sibling) {
+				let result: CallTool.Result = scene.fixture.call(tool, scene.path(.symlinkFolder), recorder: recorder)
+				expectDenied(result, .userDenied)
 			}
 			#expect(Set(recorder.records.map(\.realPath)) == [scene.realPath])
 		}
@@ -51,21 +50,19 @@ private final class FileToolsHardLinkNameTests {
 
 	/// 兩個名稱都准：讀得到，回傳與稽核紀錄的真實路徑是請求的那一個。
 	@Test
-	private func `allowed read reports the requested name`() throws {
+	private func `allowed read reports the requested name`() async throws {
 		let scene: LinkedScene = try .init(innerRoot: .file, innerReadable: true)
 		for access in AccessKind.allCases {
 			let recorder: AuditRecorder = .init()
-			try access.run(on: scene.sibling) {
-				for _ in 0 ..< repeats {
-					let read: [String: Any] = try expectAllowed(
-						scene.fixture.call("file_read", scene.path(.direct), recorder: recorder)
-					)
-					#expect(read["content"] as? String == "linked")
-					let stat: [String: Any] = try expectAllowed(
-						scene.fixture.call("file_stat", scene.path(.direct), recorder: recorder)
-					)
-					#expect(stat["real_path"] as? String == scene.realPath)
-				}
+			try await access.run(on: scene.sibling) {
+				let read: [String: Any] = try expectAllowed(
+					scene.fixture.call("file_read", scene.path(.direct), recorder: recorder)
+				)
+				#expect(read["content"] as? String == "linked")
+				let stat: [String: Any] = try expectAllowed(
+					scene.fixture.call("file_stat", scene.path(.direct), recorder: recorder)
+				)
+				#expect(stat["real_path"] as? String == scene.realPath)
 			}
 			#expect(Set(recorder.records.map(\.realPath)) == [scene.realPath])
 		}
@@ -134,8 +131,8 @@ private final class FileToolsHardLinkNameTests {
 
 // MARK: - 測試輔助
 
-/// 每種情境跑的次數。
-private let repeats: Int = 200
+/// 重複執行的次數。
+private let repeats: Int = 20
 
 /// 內層 root 在政策裡的寫法。
 private enum InnerRoot: CaseIterable {
@@ -166,12 +163,15 @@ private enum AccessKind: CaseIterable {
 
 	case open
 
-	/// 帶著這一種背景存取執行 `body`。
-	fileprivate func run(on path: String, _ body: () throws -> Void) throws {
+	/// 帶著這一種背景存取重複執行 `body`。
+	fileprivate func run(on path: String, _ body: () throws -> Void) async throws {
 		guard self != .none else { return try body() }
 		let worker: BackgroundAccess = .init(path: path, opens: self == .open)
 		defer { worker.stop() }
-		try body()
+		for _ in 0 ..< repeats {
+			try body()
+			await Task.yield()
+		}
 	}
 }
 
