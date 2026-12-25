@@ -14,11 +14,22 @@ import Foundation
 /// 檔案存取政策用的路徑運算：`~` 展開、字面正規化、以路徑段為單位的前綴比對。
 ///
 /// 字面運算一律不碰檔案系統；碰檔案系統的只有 ``resolved(_:)``、``descriptorResolved(_:)``、
-/// ``canonical(_:)`` 與 ``path(ofDescriptor:)``——前三者只用在解析政策的 root、`denies` 與家目錄，
-/// 請求路徑的真實路徑則由開啟後的 fd 取得。
+/// ``canonical(_:)``、``located(_:)`` 與 ``path(ofDescriptor:)``。``canonical(_:)`` 只用在解析政策的
+/// root、`denies` 與家目錄；請求路徑在開啟之後才解析，用 ``located(_:)`` 與
+/// ``path(ofDescriptor:)``；前者內部會用到 ``resolved(_:)`` 與 ``descriptorResolved(_:)``。
 internal enum FileAccessPath {
 
 	// MARK: Internal
+
+	/// 一條路徑解析後的實際位置。
+	internal struct Located {
+
+		/// 真實路徑。
+		internal let path: String
+
+		/// 最末段是否取自目錄清單；目錄直接取 `F_GETPATH`，固定為 `true`。
+		internal let isListed: Bool
+	}
 
 	/// 把政策或請求中的路徑展開成絕對路徑。
 	///
@@ -109,7 +120,7 @@ internal enum FileAccessPath {
 	/// 以開啟後 `F_GETPATH` 的方式解析真實路徑。
 	///
 	/// 與 `realpath(3)` 對 firmlink 的處理不同（例如 `/System/Volumes/Data/...` 形，`realpath` 原樣回傳、
-	/// `F_GETPATH` 回 `/Users/...` 形）；請求端的真實路徑取自 `F_GETPATH`，政策端也要有這一形才比得上。
+	/// `F_GETPATH` 回 `/Users/...` 形）；請求端的真實路徑是 `F_GETPATH` 形，政策端也要有這一形才比得上。
 	///
 	/// 路徑本身開不了（不存在、或目錄只有搜尋權沒有讀權）時，逐層往上找開得了的祖先，取它的
 	/// `F_GETPATH` 再接回其餘路徑段——拒絕前綴不能因為開不了就少一形。連 `/` 都開不了時回 nil。
@@ -131,19 +142,28 @@ internal enum FileAccessPath {
 
 	/// 一條路徑的 `F_GETPATH` 形，最末段盡可能取檔案系統上的實際名稱；連 `/` 都開不了時回 nil。
 	///
-	/// 目錄直接取；不是目錄的項目取父目錄的，再接上目錄清單裡的檔名（``FileAccessDirectoryEntry``，與寫入判定
-	/// 目標時同一個來源），那裡取不到時接 `realpath(3)` 給的檔名。路徑不存在時同 ``descriptorResolved(_:)``。
+	/// 存在的路徑見 ``located(_:)``；不存在時同 ``descriptorResolved(_:)``。
 	internal static func canonical(_ path: String) -> String? {
-		guard let real: String = resolved(path) else { return descriptorResolved(path) }
+		located(path)?.path ?? descriptorResolved(path)
+	}
+
+	/// 已存在的路徑解析後的實際位置；不存在、解析期間消失，或連 `/` 都開不了時回 nil。
+	///
+	/// 目錄直接取 `F_GETPATH`；不是目錄的項目取父目錄的，再接上目錄清單裡的檔名（``FileAccessDirectoryEntry``，
+	/// 與寫入判定目標時同一個來源），那裡取不到時接 `realpath(3)` 給的檔名。
+	internal static func located(_ path: String) -> Located? {
+		guard let real: String = resolved(path) else { return nil }
 		var status: stat = .init()
-		guard
-			lstat(real, &status) == 0,
-			FileAccessItemKind(mode: status.st_mode) != .directory
-		else { return descriptorResolved(real) }
+		guard lstat(real, &status) == 0 else { return nil }
+		guard FileAccessItemKind(mode: status.st_mode) != .directory else {
+			return descriptorResolved(real).map { .init(path: $0, isListed: true) }
+		}
 		var parents: [String] = components(of: real)
-		guard let name: String = parents.popLast() else { return descriptorResolved(real) }
+		guard let name: String = parents.popLast() else { return nil }
 		let parent: String = "/" + parents.joined(separator: "/")
-		return descriptorResolved(parent).map { lexicallyNormalized($0 + "/" + (listedName(name, in: parent) ?? name)) }
+		guard let directory: String = descriptorResolved(parent) else { return nil }
+		let listed: String? = listedName(name, in: parent)
+		return .init(path: lexicallyNormalized(directory + "/" + (listed ?? name)), isListed: listed != nil)
 	}
 
 	/// 取 fd 的真實路徑（`F_GETPATH`）；失敗回 nil。
