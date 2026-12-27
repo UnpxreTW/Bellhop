@@ -82,9 +82,14 @@ internal enum FileTools {
 		)
 	}
 
-	/// 把拒絕組成回傳：`isError: true`、訊息含原因碼與請求路徑。
+	/// 把拒絕組成回傳：`isError: true`、訊息含原因碼與請求路徑；內容未下載時另寫下一步該做什麼。
 	internal static func denialResult(name: String, requested: String, reason: FileAccessReason) -> CallTool.Result {
-		errorResult("Denied (\(reason.rawValue)): \(name) refused path \"\(requested)\".")
+		var message: String = "Denied (\(reason.rawValue)): \(name) refused path \"\(requested)\"."
+		if reason == .notDownloaded {
+			message += " Its contents, or those of a folder above it, are not on this Mac."
+			message += " Download the item, or that folder, in Finder first, then retry."
+		}
+		return errorResult(message)
 	}
 
 	/// 組出 `isError: true` 的回傳。
@@ -107,7 +112,7 @@ internal enum FileTools {
 		let checker: FileAccessChecker = .init(policy: policy, homeDirectory: environment.homeDirectory)
 		switch name {
 		case "file_stat":
-			return statItem(requested, checker: checker)
+			return statItem(requested, checker: checker, downloads: environment.downloads)
 		case "file_list":
 			return listDirectory(requested, checker: checker)
 		default:
