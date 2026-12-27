@@ -39,7 +39,7 @@ extension FileAccessChecker {
 			return .failure(.init(reason))
 		}
 		let descriptor: Int32 = Darwin.open(normalized, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
-		guard descriptor >= 0 else { return .failure(.init(.ioError)) }
+		guard descriptor >= 0 else { return .failure(.init(FileAccessDownloading.reason(forErrorCode: errno))) }
 		let result: Result<FileAccessOpenedItem, FileAccessDenial> = inspect(
 			descriptor: descriptor,
 			requested: normalized,

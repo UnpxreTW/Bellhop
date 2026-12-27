@@ -41,6 +41,7 @@ internal final class FileAccessOpenedItem {
 		self.kind = FileAccessItemKind(mode: status.st_mode)
 		self.size = Int64(status.st_size)
 		self.linkCount = Int(status.st_nlink)
+		self.isDownloaded = FileAccessDownloading.isDownloaded(status)
 		self.modificationDate = Self.date(from: status.st_mtimespec)
 	}
 
@@ -73,6 +74,9 @@ internal final class FileAccessOpenedItem {
 
 	/// 連結數（硬連結的條數）；目錄的值另有意義，只對一般檔判讀。
 	internal let linkCount: Int
+
+	/// 內容是否在本機；`false` 時只有屬性可用，讀取內容要先下載。
+	internal let isDownloaded: Bool
 
 	/// 最後修改時間。
 	internal let modificationDate: Date

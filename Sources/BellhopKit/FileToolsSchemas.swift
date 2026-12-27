@@ -42,7 +42,9 @@ extension FileTools {
 				Read a UTF-8 text file inside an allowed folder. Returns the selected lines \
 				and the total line count. Files larger than 10 MiB or not valid UTF-8 are \
 				refused (isError), and so are files with more than one hard link unless the \
-				policy allows reading them.
+				policy allows reading them. Files whose contents are not on this Mac, such as \
+				iCloud Drive files that have not been downloaded, are refused with \
+				`notDownloaded`; they are not downloaded automatically.
 				""",
 			inputSchema: .object([
 				"type": .string("object"),

@@ -14,7 +14,7 @@
 /// 未預期的狀況都收斂到其中一個值，不另造新碼。
 internal enum FileAccessReason: String, Error, Codable, Sendable, CaseIterable {
 
-	/// 政策檔存在但讀不到、不是合法 JSON，或欄位值不合法（fail-closed）。
+	/// 政策檔存在但讀不到、不是合法 JSON、欄位值不合法，或其中有路徑因目錄未下載而解析不了（fail-closed）。
 	case policyUnavailable
 
 	/// 政策的 `enabled` 為 `false`；政策檔不存在時的空政策也落在這裡。
@@ -47,6 +47,9 @@ internal enum FileAccessReason: String, Error, Codable, Sendable, CaseIterable {
 
 	/// 檔案大小超過讀取上限。
 	case tooLarge
+
+	/// 唯讀工具要的內容不在本機（例如 iCloud 雲碟只留下檔名與屬性的檔）；工具不代為下載。
+	case notDownloaded
 
 	/// 檔案內容不是合法 UTF-8。
 	case notText
