@@ -57,13 +57,20 @@ extension FileTools {
 	}
 
 	/// 列出一個已開啟的目錄；目錄內容不在本機時拒絕，不回傳空清單。
+	///
+	/// - Parameters:
+	///   - item: 已開啟的目錄。
+	///   - checker: 本次呼叫的判定器，用來略過不可列出的名稱。
+	///   - readEntry: 讀下一個項目，讀完與失敗都回 nil、以 `errno` 分辨，同 `readdir(3)`（可注入，測試用來造成
+	///     中途失敗）。
 	internal static func listDirectory(
 		of item: FileAccessOpenedItem,
-		checker: FileAccessChecker
+		checker: FileAccessChecker,
+		readEntry: (UnsafeMutablePointer<DIR>) -> UnsafeMutablePointer<dirent>? = { readdir($0) }
 	) -> Result<Grant, FileAccessDenial> {
 		guard item.root.listable else { return .failure(.init(.notListable, realPath: item.realPath)) }
 		guard item.isDownloaded else { return .failure(.init(.notDownloaded, realPath: item.realPath)) }
-		return entryNames(of: item, checker: checker)
+		return entryNames(of: item, checker: checker, readEntry: readEntry)
 			.mapError { .init($0, realPath: item.realPath) }
 			.flatMap { names -> Result<Grant, FileAccessDenial> in
 				let sorted: [String] = names.sorted()
@@ -167,7 +174,8 @@ extension FileTools {
 	/// ``FileAccessOpenedItem`` 負責關閉。
 	private static func entryNames(
 		of item: FileAccessOpenedItem,
-		checker: FileAccessChecker
+		checker: FileAccessChecker,
+		readEntry: (UnsafeMutablePointer<DIR>) -> UnsafeMutablePointer<dirent>?
 	) -> Result<[String], FileAccessReason> {
 		let duplicate: Int32 = dup(item.descriptor)
 		guard duplicate >= 0 else { return .failure(.ioError) }
@@ -179,9 +187,9 @@ extension FileTools {
 		defer { closedir(stream) }
 		var names: [String] = []
 		while true {
-			// readdir 讀完與失敗都回 nil，只能靠 errno 分辨，所以每次呼叫前先清掉。
+			// 讀完與失敗都回 nil，只能靠 errno 分辨，所以每次呼叫前先清掉。
 			errno = 0
-			guard let entry: UnsafeMutablePointer<dirent> = readdir(stream) else { break }
+			guard let entry: UnsafeMutablePointer<dirent> = readEntry(stream) else { break }
 			let length: Int = .init(entry.pointee.d_namlen)
 			let bytes: Data = withUnsafeBytes(of: entry.pointee.d_name) { Data($0.prefix(length)) }
 			guard
