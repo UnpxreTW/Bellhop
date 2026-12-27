@@ -15,7 +15,8 @@ import MCP
 ///
 /// 唯讀工具每次呼叫都重新載入 ``FileAccessPolicy``、經 ``FileAccessChecker`` 判定，並寫一行
 /// 稽核紀錄（``FileAccessAuditRecord``）。允許的存取在回傳內容之前先寫紀錄；紀錄寫不進去
-/// 時該次呼叫改判拒絕（``FileAccessReason/ioError``）。
+/// 時該次呼叫改判拒絕（``FileAccessReason/ioError``）。三個都不觸發下載；要讀的檔或
+/// 要列的目錄內容不在本機時，以 ``FileAccessReason/notDownloaded`` 拒絕（``FileAccessDownloading``）。
 ///
 /// 工具 schema 已定義於 ``plannedTools``，但**尚未註冊**進 ``BellhopServer``——
 /// 對 client 曝光的工具面不含這六顆。工具層失敗依 MCP 慣例以 `isError: true` 回傳、
@@ -62,13 +63,23 @@ internal enum FileTools {
 		if name == "file_delete" { return handleDelete(arguments: arguments, environment: environment) }
 		if name == "file_move" { return handleMove(arguments: arguments, environment: environment) }
 		let requested: String = arguments?["path"]?.stringValue ?? ""
-		let outcome: Result<Grant, FileAccessDenial> = evaluate(
+		// 解析政策的路徑也會開目錄，所以整個呼叫都不觸發下載，不只讀檔那一步。
+		let result: CallTool.Result? = FileAccessDownloading.disabled {
+			let outcome: Result<Grant, FileAccessDenial> = evaluate(
+				name: name,
+				requested: requested,
+				arguments: arguments,
+				environment: environment
+			)
+			return finish(name: name, requested: requested, outcome: outcome, environment: environment)
+		}
+		// 關不掉下載就不讀：讀下去可能停住。
+		return result ?? finish(
 			name: name,
 			requested: requested,
-			arguments: arguments,
+			outcome: .failure(.init(.ioError)),
 			environment: environment
 		)
-		return finish(name: name, requested: requested, outcome: outcome, environment: environment)
 	}
 
 	/// 把拒絕組成回傳：`isError: true`、訊息含原因碼與請求路徑。
