@@ -40,11 +40,11 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 
 ## 判定流程
 
-1. 政策不合法 → `policyUnavailable`；`enabled` 為 `false` → `disabled`。
+1. 政策不合法，或其中有路徑因目錄未下載而解析不了 → `policyUnavailable`；`enabled` 為 `false` → `disabled`。
 2. 輸入檢查：空字串、含 NUL、相對路徑 → `invalidPath`。
 3. 字面階段（不碰檔案系統）：消去 `.`、`..`、重複斜線 → 內建硬拒（`credentialStore`）→ `denies`（`userDenied`）→ 必須落在有效 root 之下（`outsideRoots`）。前綴以路徑段為單位比對；root 的比對分大小寫、先做 Unicode NFC 正規化。
 4. 開啟階段：以 `O_RDONLY | O_CLOEXEC | O_NONBLOCK` 開啟，用 `F_GETPATH` 取 fd 的真實路徑（以下稱系統回報的名稱），對真實路徑重做步驟 3 的三項檢查，再以 `fstat` 判型別（`unsupportedFileType`）。一般檔另取請求路徑自己的實際名稱重做同樣三項檢查，兩個名稱都要准（見〈實際檔名〉）。之後只對這個 fd 讀取。
-5. 工具層：列目錄要求 root 可列（`notListable`）；讀取的檔連結數大於 1 時，要求兩個名稱所在的每一個 root 都准（`unsupportedFileType`，見〈硬連結〉）；讀取上限 10 MiB（`tooLarge`）、內容須為 UTF-8（`notText`）；系統呼叫失敗 → `ioError`。
+5. 工具層：列目錄要求 root 可列（`notListable`）；讀取的檔連結數大於 1 時，要求兩個名稱所在的每一個 root 都准（`unsupportedFileType`，見〈硬連結〉）；讀取上限 10 MiB（`tooLarge`）、內容須在本機（`notDownloaded`，見〈未下載的檔〉）、須為 UTF-8（`notText`）；其餘系統呼叫失敗 → `ioError`。
 
 ### 實際檔名
 
@@ -68,6 +68,19 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 - `append` 與 `file_move` 不看此欄，連結數大於 1 的檔一律拒絕附加與搬移。
 
 缺省值與未加入此欄之前的行為不同：原本讀得到的硬連結檔，沒寫這一欄的政策檔會改為拒讀。
+
+## 未下載的檔
+
+iCloud 雲碟的檔可能只在本機留下檔名與屬性，內容還沒下載。讀這種檔時系統會先下載，讀取要等下載結束才返回，可能停很久。
+
+唯讀工具（`file_stat`、`file_list`、`file_read`）在整個呼叫期間不讓系統下載：
+
+- `file_read` 遇到內容不在本機的檔 → `notDownloaded`，不讀、也不代為下載。先在 Finder 或以 `brctl download` 下載，再呼叫一次。超過 10 MiB 的檔仍先回 `tooLarge`。
+- `file_stat` 只用到屬性，未下載的檔照常回傳；大小是完整內容的大小。
+- 目錄的內容不在本機時，列出它或存取它底下的項目 → `notDownloaded`，不會回傳空清單。
+- 政策檔的 `roots` 或 `denies` 有任何一條經過這種目錄時，解析不出真實路徑，每次呼叫都拒絕（`policyUnavailable`），直到該目錄下載為止。只略過那一條會讓指到別處的 `denies` 失效，或讓較嚴的 root 不參與判定。
+
+`file_write`、`file_delete`、`file_move` 不會自己關掉下載。程序本身已設成不下載時，政策的路徑解析不了同樣拒絕（`policyUnavailable`）。
 
 ## 寫入授權
 
