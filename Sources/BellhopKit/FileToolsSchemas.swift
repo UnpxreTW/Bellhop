@@ -20,8 +20,13 @@ extension FileTools {
 		Tool(
 			name: "file_stat",
 			description: """
-				Get the type (file or directory), size, modification time, and resolved \
-				path of an item inside a folder allowed by the file access policy. \
+				Get the type (file or directory), size, modification time, resolved path, and \
+				download state (`downloaded`, `downloading`, or `notDownloaded`) of an item \
+				inside a folder allowed by the file access policy. `download_error`, \
+				present only when the contents are not on this Mac (`downloading` or `notDownloaded`), \
+				is the last error macOS recorded and may be left over from an earlier attempt. Never \
+				starts a download; an item inside a folder that is not downloaded is refused with \
+				the reason `notDownloaded`. \
 				Access outside the allowed folders is refused (isError).
 				""",
 			inputSchema: pathOnlySchema(description: "Absolute path, or a path starting with ~.")

@@ -48,7 +48,8 @@ internal enum FileAccessReason: String, Error, Codable, Sendable, CaseIterable {
 	/// 檔案大小超過讀取上限。
 	case tooLarge
 
-	/// 唯讀工具要的內容不在本機（例如 iCloud 雲碟只留下檔名與屬性的檔）；工具不代為下載。
+	/// 唯讀工具要的內容不在本機（例如 iCloud 雲碟只留下檔名與屬性的檔），或途中某一層目錄的內容不在本機；工具不代為
+	/// 下載。
 	case notDownloaded
 
 	/// 檔案內容不是合法 UTF-8。

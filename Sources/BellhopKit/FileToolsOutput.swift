@@ -27,6 +27,12 @@ extension FileTools {
 
 		/// 請求路徑自己的實際名稱（完整路徑）。
 		internal let realPath: String
+
+		/// 內容在不在本機；目錄指它的項目清單，不含裡面各檔的內容。
+		internal let downloadState: FileDownloadState
+
+		/// 內容不在本機時，系統記著的下載錯誤（錯誤網域與代碼）；可能是更早一次留下的。沒有時不輸出這一欄。
+		internal let downloadError: String?
 	}
 
 	/// `file_list` 的一個項目。
