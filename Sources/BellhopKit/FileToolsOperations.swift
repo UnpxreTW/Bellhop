@@ -30,17 +30,21 @@ extension FileTools {
 	/// `file_read` 單次最多回傳的行數，也是 `limit` 的預設值。
 	internal static let maximumReadLines: Int = 2000
 
-	/// `file_stat`：型別、大小、修改時間、真實路徑。
+	/// `file_stat`：型別、大小、修改時間、真實路徑、下載狀態。
 	internal static func statItem(
 		_ requested: String,
-		checker: FileAccessChecker
+		checker: FileAccessChecker,
+		downloads: FileDownloadService
 	) -> Result<Grant, FileAccessDenial> {
 		checker.open(requested, accepting: [.file, .directory]).flatMap { item -> Result<Grant, FileAccessDenial> in
+			let status: (state: FileDownloadState, failure: String?) = downloads.status(of: item)
 			let output: StatOutput = .init(
 				type: item.kind,
 				size: item.size,
 				modified: item.modificationDate,
-				realPath: item.realPath
+				realPath: item.realPath,
+				downloadState: status.state,
+				downloadError: status.failure
 			)
 			return grant(output, realPath: item.realPath)
 		}
