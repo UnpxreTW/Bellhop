@@ -13,7 +13,8 @@ import Foundation
 /// 對單次請求套用 ``FileAccessPolicy`` 的判定器。
 ///
 /// 判定流程（任一步不過即拒，判不出即拒）：
-/// 1. 政策路徑欄不合法 → ``FileAccessReason/policyUnavailable``；`enabled` 為 `false` → ``FileAccessReason/disabled``。
+/// 1. 政策路徑欄不合法，或其中有路徑因目錄未下載而解析不了 →
+///    ``FileAccessReason/policyUnavailable``；`enabled` 為 `false` → ``FileAccessReason/disabled``。
 /// 2. 輸入檢查：空字串、含 NUL、相對路徑 → ``FileAccessReason/invalidPath``；`~`、`~/…` 展開為家目錄。
 /// 3. 字面階段（不碰檔案系統）：字面正規化 → 內建硬拒 → `denies` → 必須落在某個有效 root 之下。
 /// 4. 開啟階段（``open(_:accepting:)``）：以 `O_RDONLY | O_CLOEXEC | O_NONBLOCK` 開啟 →
@@ -37,12 +38,22 @@ internal struct FileAccessChecker: Sendable {
 	/// - Parameters:
 	///   - policy: 本次呼叫載入的政策。
 	///   - homeDirectory: 家目錄（可注入，測試用假家目錄）。
-	internal init(policy: FileAccessPolicy, homeDirectory: String) {
+	///   - isBlocked: 判斷一條路徑是否因目錄未下載而解析不了（可注入，測試造不出未下載的目錄）。
+	internal init(
+		policy: FileAccessPolicy,
+		homeDirectory: String,
+		isBlocked: (String) -> Bool = FileAccessDownloading.blocksResolution(of:)
+	) {
 		let home: String = FileAccessPath.lexicallyNormalized(homeDirectory)
 		let homeForms: [String] = FileAccessPath.forms(of: home)
 		self.policy = policy
 		self.enabled = policy.enabled
-		self.wellFormed = policy.hasValidPaths
+		// 解析不了就少了真實路徑：指到別處的 deny 會比不中，較嚴的 root 會被略過，所以整份政策都不採用。
+		let isResolvable: Bool = !(policy.denies + policy.roots.map(\.path)).contains { raw in
+			guard let expanded: String = FileAccessPath.expand(raw, homeDirectory: home) else { return false }
+			return isBlocked(FileAccessPath.lexicallyNormalized(expanded))
+		}
+		self.wellFormed = policy.hasValidPaths && isResolvable
 		self.permanentDelete = policy.permanentDelete
 		self.homeDirectory = home
 		self.homeForms = homeForms
@@ -58,7 +69,8 @@ internal struct FileAccessChecker: Sendable {
 	/// 政策總開關。
 	internal let enabled: Bool
 
-	/// 政策的 `roots`、`denies` 路徑是否都合法；不合法時一律拒（不靜默略過任何一條 deny）。
+	/// 政策的 `roots`、`denies` 路徑是否都合法，且沒有一條因目錄未下載而解析不了；否則一律拒
+	/// （不靜默略過任何一條 deny）。
 	internal let wellFormed: Bool
 
 	/// 政策是否准許真刪（``FileAccessPolicy/permanentDelete``）。
