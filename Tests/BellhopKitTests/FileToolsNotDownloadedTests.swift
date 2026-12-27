@@ -86,6 +86,34 @@ private final class FileToolsNotDownloadedTests {
 		#expect(denial(FileTools.listDirectory(of: item, checker: checker)) == .init(.ioError, realPath: fixture.root))
 	}
 
+	/// 列到一半失敗：照錯誤碼拒絕，不把已讀到的部分當成完整清單；同一個目錄讀得完時不拒絕。
+	@Test(arguments: [(EIO, FileAccessReason.ioError), (EDEADLK, .notDownloaded)])
+	private func `listing that fails midway is refused`(code: Int32, reason: FileAccessReason) throws {
+		let fixture: FileAccessFixture = try .init()
+		try fixture.write(fixture.root + "/a.txt")
+		try fixture.write(fixture.root + "/b.txt")
+		try fixture.writeDefaultPolicy()
+		let checker: FileAccessChecker = try fixture.checker()
+		let item: FileAccessOpenedItem = try openedItem(fixture.root, checker: checker, isDownloaded: true)
+		var remaining: Int = 3
+		let interrupted: Result<FileTools.Grant, FileAccessDenial> = FileTools.listDirectory(
+			of: item,
+			checker: checker,
+			readEntry: { stream in
+				guard remaining > 0 else {
+					errno = code
+					return nil
+				}
+				remaining -= 1
+				return readdir(stream)
+			}
+		)
+		#expect(remaining == 0)
+		#expect(denial(interrupted) == .init(reason, realPath: fixture.root))
+		let complete: FileAccessOpenedItem = try openedItem(fixture.root, checker: checker, isDownloaded: true)
+		#expect(denial(FileTools.listDirectory(of: complete, checker: checker)) == nil)
+	}
+
 	/// 政策的 `denies` 或 root 有一條因目錄未下載而解析不了：整份政策不採用（`policyUnavailable`），不是略過那一條。
 	@Test(arguments: ["/cloud/denied", "/cloud/root"])
 	private func `unresolvable policy path refuses every call`(blocked: String) throws {
