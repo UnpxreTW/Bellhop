@@ -53,20 +53,28 @@ extension FileTools {
 		_ requested: String,
 		checker: FileAccessChecker
 	) -> Result<Grant, FileAccessDenial> {
-		checker.open(requested, accepting: [.directory]).flatMap { item -> Result<Grant, FileAccessDenial> in
-			guard item.root.listable else { return .failure(.init(.notListable, realPath: item.realPath)) }
-			guard let names: [String] = entryNames(of: item, checker: checker) else {
-				return .failure(.init(.ioError, realPath: item.realPath))
+		checker.open(requested, accepting: [.directory]).flatMap { listDirectory(of: $0, checker: checker) }
+	}
+
+	/// 列出一個已開啟的目錄；目錄內容不在本機時拒絕，不回傳空清單。
+	internal static func listDirectory(
+		of item: FileAccessOpenedItem,
+		checker: FileAccessChecker
+	) -> Result<Grant, FileAccessDenial> {
+		guard item.root.listable else { return .failure(.init(.notListable, realPath: item.realPath)) }
+		guard item.isDownloaded else { return .failure(.init(.notDownloaded, realPath: item.realPath)) }
+		return entryNames(of: item, checker: checker)
+			.mapError { .init($0, realPath: item.realPath) }
+			.flatMap { names -> Result<Grant, FileAccessDenial> in
+				let sorted: [String] = names.sorted()
+				let entries: [ListEntry] = sorted.prefix(maximumListEntries).map { entry(named: $0, in: item.descriptor) }
+				let output: ListOutput = .init(
+					path: item.realPath,
+					entries: entries,
+					truncated: sorted.count > maximumListEntries
+				)
+				return grant(output, realPath: item.realPath)
 			}
-			let sorted: [String] = names.sorted()
-			let entries: [ListEntry] = sorted.prefix(maximumListEntries).map { entry(named: $0, in: item.descriptor) }
-			let output: ListOutput = .init(
-				path: item.realPath,
-				entries: entries,
-				truncated: sorted.count > maximumListEntries
-			)
-			return grant(output, realPath: item.realPath)
-		}
 	}
 
 	/// `file_read`：UTF-8 文字切行回傳，附總行數。
@@ -78,24 +86,32 @@ extension FileTools {
 		arguments: [String: Value]?,
 		checker: FileAccessChecker
 	) -> Result<Grant, FileAccessDenial> {
-		checker.open(requested, accepting: [.file]).flatMap { item -> Result<Grant, FileAccessDenial> in
-			if let denial: FileAccessDenial = checker.readingDenial(of: item) { return .failure(denial) }
-			// 大小先於讀取判斷：超限的檔一個位元組都不讀。
-			guard item.size <= maximumReadBytes else { return .failure(.init(.tooLarge, realPath: item.realPath)) }
-			let data: Data
-			switch readAll(item.descriptor) {
-			case let .success(read):
-				data = read
-			case let .failure(reason):
-				return .failure(.init(reason, realPath: item.realPath))
-			}
-			guard let text: String = String(data: data, encoding: .utf8) else {
-				return .failure(.init(.notText, realPath: item.realPath))
-			}
-			let offset: Int = max(1, arguments?["offset"]?.intValue ?? 1)
-			let limit: Int = min(max(1, arguments?["limit"]?.intValue ?? maximumReadLines), maximumReadLines)
-			return grant(slice(text, offset: offset, limit: limit), realPath: item.realPath)
+		checker.open(requested, accepting: [.file]).flatMap { readText(of: $0, arguments: arguments, checker: checker) }
+	}
+
+	/// 讀出一個已開啟的檔；參數與切行規則同 ``readText(_:arguments:checker:)``。
+	internal static func readText(
+		of item: FileAccessOpenedItem,
+		arguments: [String: Value]?,
+		checker: FileAccessChecker
+	) -> Result<Grant, FileAccessDenial> {
+		if let denial: FileAccessDenial = checker.readingDenial(of: item) { return .failure(denial) }
+		// 大小先於讀取判斷：超限的檔一個位元組都不讀；下載回來也讀不了，所以也先於是否在本機。
+		guard item.size <= maximumReadBytes else { return .failure(.init(.tooLarge, realPath: item.realPath)) }
+		guard item.isDownloaded else { return .failure(.init(.notDownloaded, realPath: item.realPath)) }
+		let data: Data
+		switch readAll(item.descriptor) {
+		case let .success(read):
+			data = read
+		case let .failure(reason):
+			return .failure(.init(reason, realPath: item.realPath))
 		}
+		guard let text: String = String(data: data, encoding: .utf8) else {
+			return .failure(.init(.notText, realPath: item.realPath))
+		}
+		let offset: Int = max(1, arguments?["offset"]?.intValue ?? 1)
+		let limit: Int = min(max(1, arguments?["limit"]?.intValue ?? maximumReadLines), maximumReadLines)
+		return grant(slice(text, offset: offset, limit: limit), realPath: item.realPath)
 	}
 
 	/// 依 `offset`／`limit` 切行。
@@ -138,27 +154,34 @@ extension FileTools {
 			if count == 0 { return .success(data) }
 			if count < 0 {
 				if errno == EINTR { continue }
-				return .failure(.ioError)
+				return .failure(FileAccessDownloading.reason(forErrorCode: errno))
 			}
 			data.append(contentsOf: buffer[0 ..< count])
 			if Int64(data.count) > maximumReadBytes { return .failure(.tooLarge) }
 		}
 	}
 
-	/// 列出目錄 fd 下的項目名稱（略過 `.`、`..` 與命中硬拒或 `denies` 者）；失敗回 nil。
+	/// 列出目錄 fd 下的項目名稱（略過 `.`、`..` 與命中硬拒或 `denies` 者）；中途失敗回原因碼，不回部分清單。
 	///
 	/// `fdopendir(3)` 會接管傳入的 fd，所以交給它的是 `dup(2)` 出來的副本，原 fd 仍由
 	/// ``FileAccessOpenedItem`` 負責關閉。
-	private static func entryNames(of item: FileAccessOpenedItem, checker: FileAccessChecker) -> [String]? {
+	private static func entryNames(
+		of item: FileAccessOpenedItem,
+		checker: FileAccessChecker
+	) -> Result<[String], FileAccessReason> {
 		let duplicate: Int32 = dup(item.descriptor)
-		guard duplicate >= 0 else { return nil }
+		guard duplicate >= 0 else { return .failure(.ioError) }
 		guard let stream: UnsafeMutablePointer<DIR> = fdopendir(duplicate) else {
+			let code: Int32 = errno
 			close(duplicate)
-			return nil
+			return .failure(FileAccessDownloading.reason(forErrorCode: code))
 		}
 		defer { closedir(stream) }
 		var names: [String] = []
-		while let entry: UnsafeMutablePointer<dirent> = readdir(stream) {
+		while true {
+			// readdir 讀完與失敗都回 nil，只能靠 errno 分辨，所以每次呼叫前先清掉。
+			errno = 0
+			guard let entry: UnsafeMutablePointer<dirent> = readdir(stream) else { break }
 			let length: Int = .init(entry.pointee.d_namlen)
 			let bytes: Data = withUnsafeBytes(of: entry.pointee.d_name) { Data($0.prefix(length)) }
 			guard
@@ -168,7 +191,8 @@ extension FileTools {
 			else { continue }
 			if case .success = checker.check(item.realPath + "/" + name) { names.append(name) }
 		}
-		return names
+		let code: Int32 = errno
+		return code == 0 ? .success(names) : .failure(FileAccessDownloading.reason(forErrorCode: code))
 	}
 
 	/// 以 `fstatat(2)`（不追蹤 symlink）取一個項目的型別、大小與修改時間。
