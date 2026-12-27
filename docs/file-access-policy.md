@@ -76,7 +76,7 @@ iCloud 雲碟的檔可能只在本機留下檔名與屬性，內容還沒下載�
 唯讀工具（`file_stat`、`file_list`、`file_read`）在整個呼叫期間不讓系統下載：
 
 - `file_read` 遇到內容不在本機的檔 → `notDownloaded`，不讀、也不代為下載。先在 Finder 或以 `brctl download` 下載，再呼叫一次。超過 10 MiB 的檔仍先回 `tooLarge`。
-- `file_stat` 只用到屬性，未下載的檔照常回傳；大小是完整內容的大小。
+- `file_stat` 只用到屬性，未下載的檔照常回傳；大小是完整內容的大小。`download_state` 是 `downloaded`（內容在本機，一般的本機項目也是）、`downloading`（系統正在下載）或 `notDownloaded`，查這個狀態不會觸發下載。內容不在本機（`downloading` 或 `notDownloaded`）而系統記著下載錯誤時另有 `download_error`（錯誤網域與代碼），可能是更早一次留下的。
 - 目錄的內容不在本機時，列出它或存取它底下的項目 → `notDownloaded`，不會回傳空清單。
 - 政策檔的 `roots` 或 `denies` 有任何一條經過這種目錄時，解析不出真實路徑，每次呼叫都拒絕（`policyUnavailable`），直到該目錄下載為止。只略過那一條會讓指到別處的 `denies` 失效，或讓較嚴的 root 不參與判定。
 
