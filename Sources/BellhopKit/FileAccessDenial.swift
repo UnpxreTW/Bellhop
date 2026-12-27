@@ -16,7 +16,7 @@ internal struct FileAccessDenial: Error, Equatable, Sendable {
 	/// 拒絕原因。
 	internal let reason: FileAccessReason
 
-	/// 開啟階段由 fd 取得的真實路徑；在字面階段就被拒時為 nil。
+	/// 開啟階段取得的真實路徑，有兩個名稱而其中一個沒通過判定時是那一個；在字面階段就被拒時為 nil。
 	internal let realPath: String?
 
 	/// 逐欄建立；真實路徑預設為 nil（字面階段的拒絕）。

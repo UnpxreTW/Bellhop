@@ -39,7 +39,7 @@ internal struct FileAccessAuditRecord: Encodable, Equatable, Sendable {
 	/// client 送來的原始路徑。
 	internal let requestedPath: String
 
-	/// 開啟階段由 fd 取得的真實路徑；未走到開啟階段時為 nil。
+	/// 開啟階段取得的真實路徑：允許時是請求路徑自己的，有兩個名稱而其中一個沒通過判定時是那一個；未走到開啟階段時為 nil。
 	internal let realPath: String?
 
 	/// 存取結果。

@@ -43,27 +43,27 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 1. 政策不合法 → `policyUnavailable`；`enabled` 為 `false` → `disabled`。
 2. 輸入檢查：空字串、含 NUL、相對路徑 → `invalidPath`。
 3. 字面階段（不碰檔案系統）：消去 `.`、`..`、重複斜線 → 內建硬拒（`credentialStore`）→ `denies`（`userDenied`）→ 必須落在有效 root 之下（`outsideRoots`）。前綴以路徑段為單位比對；root 的比對分大小寫、先做 Unicode NFC 正規化。
-4. 開啟階段：以 `O_RDONLY | O_CLOEXEC | O_NONBLOCK` 開啟，用 `F_GETPATH` 取 fd 的真實路徑，對真實路徑重做步驟 3 的三項檢查，再以 `fstat` 判型別（`unsupportedFileType`）。之後只對這個 fd 讀取。
-5. 工具層：列目錄要求 root 可列（`notListable`）；讀取的檔連結數大於 1 時，要求所在的每一個 root 都准（`unsupportedFileType`，見〈硬連結〉）；讀取上限 10 MiB（`tooLarge`）、內容須為 UTF-8（`notText`）；系統呼叫失敗 → `ioError`。
+4. 開啟階段：以 `O_RDONLY | O_CLOEXEC | O_NONBLOCK` 開啟，用 `F_GETPATH` 取 fd 的真實路徑（以下稱系統回報的名稱），對真實路徑重做步驟 3 的三項檢查，再以 `fstat` 判型別（`unsupportedFileType`）。一般檔另取請求路徑自己的實際名稱重做同樣三項檢查，兩個名稱都要准（見〈實際檔名〉）。之後只對這個 fd 讀取。
+5. 工具層：列目錄要求 root 可列（`notListable`）；讀取的檔連結數大於 1 時，要求兩個名稱所在的每一個 root 都准（`unsupportedFileType`，見〈硬連結〉）；讀取上限 10 MiB（`tooLarge`）、內容須為 UTF-8（`notText`）；系統呼叫失敗 → `ioError`。
 
 ### 實際檔名
 
 檔案系統可能把不同寫法視為同名：不分大小寫的磁碟卷上 `notes.md` 與 `NOTES.md` 是同一個檔，Unicode 組合形與分解形也是。項目已存在時，政策比對的是它在檔案系統上的實際名稱，不只是請求的寫法：
 
-- 讀取以步驟 4 的真實路徑比對。
+- 讀取比對兩個名稱，兩個都要准：系統回報的名稱（步驟 4），以及請求路徑自己的實際名稱（解析 symlink 之後，父目錄的真實路徑接上目錄裡的檔名，並確認它就是已開啟的那個檔）。檔案有硬連結時，前者可能是同一個檔的另一個名稱；沒有硬連結時兩者相同。兩個名稱的授權不同時取較嚴的一側。目錄只有一個名稱，只比對前者。
 - 寫入、刪除、搬移以父目錄的真實路徑接上檔名：先以請求的檔名判一次，再到目錄裡找出該項目的實際檔名判一次，兩次都要准。目標還不存在時只有請求的檔名可判。
-- 判不出實際檔名 → `ioError`：列不出目錄、在目錄裡找不到該項目，或同時有好幾個名稱符合。
+- 判不出實際檔名 → `ioError`：列不出目錄、在目錄裡找不到該項目，或同時有好幾個名稱符合。讀取連結數為 1 的檔時，取不到目錄裡的檔名仍可讀，改用解析後路徑的檔名；該路徑上已不是開啟的那個檔時同樣回 `ioError`。
 
 分大小寫的磁碟卷上，只差大小寫的兩個名稱是兩個檔，各照自己的 root 判。
 
 ## 硬連結
 
-同一個檔案可以有多條路徑（硬連結），判定只看得到請求的那一條。root 之內的檔若另有一條路徑在 root 之外、在 `denies` 之下或在內建硬拒清單內，讀它就等於讀到那個位置的內容；判定流程不追查其他路徑在哪裡。
+同一個檔案可以有多條路徑（硬連結），判定只看得到請求的那一條，以及系統回報的名稱（見〈實際檔名〉）。root 之內的檔若另有一條路徑在 root 之外、在 `denies` 之下或在內建硬拒清單內，讀它就等於讀到那個位置的內容；判定流程不追查其他路徑在哪裡。
 
 所以 `file_read` 預設拒絕連結數大於 1 的一般檔（`unsupportedFileType`），連結數取自已開啟的 fd。要讀這種檔，在該 root 加上 `"hardLinksReadable": true`：
 
-- 只作用在該 root。路徑落在多個 root 之下時，每一個都要是 `true` 才准，與 `listable`、`writes` 的重疊規則同一方向。
-- 打開之後，`denies` 與內建硬拒清單仍只比對請求的那一條路徑，擋不住經由硬連結讀到的內容。只對內容來源可信的資料夾打開。
+- 只作用在該 root。請求路徑的實際名稱與系統回報的名稱（見〈實際檔名〉）所在的每一個 root 都要是 `true` 才准，與 `listable`、`writes` 的重疊規則同一方向。
+- 打開之後，`denies` 與內建硬拒清單仍只比對上述兩個名稱，不追查其他路徑，擋不住經由硬連結讀到的內容。只對內容來源可信的資料夾打開。
 - `file_stat` 與 `file_list` 不回傳檔案內容，不受此欄影響。
 - `append` 與 `file_move` 不看此欄，連結數大於 1 的檔一律拒絕附加與搬移。
 
@@ -123,4 +123,4 @@ root 不存在、或為 `/`、家目錄本身、家目錄的祖先目錄時，�
 
 ## 稽核紀錄
 
-通過參數檢查的每次呼叫寫一行 JSON（`file_write`、`file_delete`、`file_move` 執行失敗時兩行，見下）到 `~/Library/Application Support/Bellhop/file-access-audit.jsonl`（目錄 0700、檔案 0600、附加寫入），欄位為 `time`、`tool`、`requested_path`、`real_path`（取得了才有）、`result`、`reason`；`file_move` 另有 `requested_destination` 與 `real_destination`（取得了才有），兩個路徑記在同一行。不記檔案內容與列出的檔名。紀錄寫不進去時，該次呼叫改判拒絕（`ioError`）。唯讀工具在存取之後記錄；`file_write`、`file_delete`、`file_move` 在動檔案系統之前記錄，記完之後執行才失敗時，會再記一行同路徑的拒絕（原因碼照失敗處）。
+通過參數檢查的每次呼叫寫一行 JSON（`file_write`、`file_delete`、`file_move` 執行失敗時兩行，見下）到 `~/Library/Application Support/Bellhop/file-access-audit.jsonl`（目錄 0700、檔案 0600、附加寫入），欄位為 `time`、`tool`、`requested_path`、`real_path`（取得了才有）、`result`、`reason`；`file_move` 另有 `requested_destination` 與 `real_destination`（取得了才有），兩個路徑記在同一行。`file_read` 與 `file_stat` 的 `real_path` 在允許時是請求路徑自己的實際名稱，`file_stat` 回傳給 client 的也是它；其中一個名稱沒通過判定而拒絕時，是那個名稱；判不出請求路徑的實際名稱、或型別不收時是系統回報的名稱；其他拒絕（例如 `tooLarge`）同樣是請求路徑的實際名稱。不記檔案內容與列出的檔名。紀錄寫不進去時，該次呼叫改判拒絕（`ioError`）。唯讀工具在存取之後記錄；`file_write`、`file_delete`、`file_move` 在動檔案系統之前記錄，記完之後執行才失敗時，會再記一行同路徑的拒絕（原因碼照失敗處）。

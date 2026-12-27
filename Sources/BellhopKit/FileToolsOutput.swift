@@ -25,7 +25,7 @@ extension FileTools {
 		/// 最後修改時間。
 		internal let modified: Date
 
-		/// fd 的真實路徑。
+		/// 請求路徑自己的實際名稱（完整路徑）。
 		internal let realPath: String
 	}
 

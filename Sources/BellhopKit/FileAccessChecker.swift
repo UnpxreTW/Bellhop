@@ -17,7 +17,8 @@ import Foundation
 /// 2. 輸入檢查：空字串、含 NUL、相對路徑 → ``FileAccessReason/invalidPath``；`~`、`~/…` 展開為家目錄。
 /// 3. 字面階段（不碰檔案系統）：字面正規化 → 內建硬拒 → `denies` → 必須落在某個有效 root 之下。
 /// 4. 開啟階段（``open(_:accepting:)``）：以 `O_RDONLY | O_CLOEXEC | O_NONBLOCK` 開啟 →
-///    `F_GETPATH` 取 fd 的真實路徑 → 對真實路徑重做內建硬拒、`denies`、root 三項 → `fstat` 判型別。
+///    `F_GETPATH` 取 fd 的真實路徑 → 對真實路徑重做內建硬拒、`denies`、root 三項 → `fstat` 判型別 →
+///    一般檔另以請求路徑自己的實際名稱重做三項，兩個名稱都要准。
 ///    之後的讀取一律用這個 fd，不再以路徑重新開啟。
 ///
 /// root 的有效條件：路徑存在，且字面路徑、`realpath(3)` 形、`F_GETPATH` 形都不是 `/`、
@@ -25,7 +26,8 @@ import Foundation
 ///
 /// 大小寫的處理刻意不對稱：內建硬拒與 `denies` 不分大小寫（拒的一側放寬），root 前綴
 /// 分大小寫（允許的一側收緊）。兩側皆先做 Unicode NFC 正規化。對已存在的項目，比對用的是檔案系統上的
-/// 實際名稱：讀取取自 fd 的真實路徑，寫入的檔名見 ``judgeEntry(_:in:at:permitting:alsoBy:)``。
+/// 實際名稱：讀取取自 fd 的真實路徑與
+/// ``entryPath(of:matching:)``，寫入的檔名見 ``judgeEntry(_:in:at:permitting:alsoBy:)``。
 internal struct FileAccessChecker: Sendable {
 
 	// MARK: Lifecycle
